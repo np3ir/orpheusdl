@@ -1241,6 +1241,45 @@ def _apple_isrc_fetch(core, isrcs):
         _APPLE_ISRC_CACHE[isrc] = best.get(isrc)
 
 
+def apple_source(core, link, active):
+    """('track'|'album', id) when abq can read this Apple Music link itself, else None
+    (other host or link type, Apple disabled, module missing or wrapper down): the
+    caller then translates the link with MusicLink as before."""
+    if 'music.apple.com' not in link or 'applemusic' not in active or not _apple_api(core):
+        return None
+    try:
+        mm = core.module('applemusic').custom_url_parse(link)
+    except Exception:
+        return None
+    return mm.media_type.name, str(mm.media_id)
+
+
+def _apple_source_isrcs(core, mtype, mid):
+    """ISRCs of an Apple song/album link. The exact songs are also cached as Apple
+    candidates: Apple's ISRC search misses part of its own catalog, so a recording
+    the link itself names must not depend on it."""
+    api = _apple_api(core)
+    if not api:
+        return set()
+    songs = call_timeout(lambda: [api.song(mid)] if mtype == 'track' else api.album_songs(mid),
+                         60, default=None, label=f'applemusic {mtype} {mid}') or []
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        quals = list(ex.map(api.alac_quality, songs))
+    out = set()
+    for s, q in zip(songs, quals):
+        isrc = _u((s.get('attributes') or {}).get('isrc'))
+        if not isrc:
+            continue
+        out.add(isrc)
+        old = _APPLE_ISRC_CACHE.get(isrc)
+        if q and (old is None or q > old[1:]):
+            _APPLE_ISRC_CACHE[isrc] = (str(s['id']), q[0], q[1])
+        elif isrc not in _APPLE_ISRC_CACHE:
+            _APPLE_ISRC_CACHE[isrc] = None   # on Apple, but no lossless stream
+    return out
+
+
 def probe_isrc(core, service, isrc):
     """Return (track_id, bit_depth, sample_rate) if `service` has this ISRC as a
     FLAC candidate, else None. Used for track/album/playlist links, where there
@@ -1352,6 +1391,8 @@ def source_isrcs(core, service, mtype, mid):
     """Return the set of ISRCs contained in a track/album/playlist/artist link."""
     if service == 'spotify':
         return _spotify_isrcs(core, mtype, mid)
+    if service == 'applemusic':
+        return _apple_source_isrcs(core, mtype, mid)
     s = core.session(service)
     out = set()
     if mtype == 'track':
@@ -1856,8 +1897,13 @@ def main():
         log(f'Share link -> {resolved}')
         link = resolved
     forced_isrcs = None
+    os.chdir(SCRIPT_DIR)
+    core = Core()
+    # Apple Music song/album links are read from Apple itself when its module works:
+    # MusicLink would swap in another service's edition (with its own track list).
+    apple_src = apple_source(core, link, active)
     from utils import musiclink as _ml
-    foreign = _ml.is_foreign(link)
+    foreign = _ml.is_foreign(link) and not apple_src
     spotify_item = ('spotify.com' in link) and ('/track/' in link or '/album/' in link)
     if foreign or (spotify_item and (args.musiclink or _spotify_tracks_blocked())):
         res = translate_with_musiclink(link, settings, prefer)
@@ -1884,10 +1930,13 @@ def main():
             log('  MusicLink had no answer -> using the Spotify API')
     if forced_isrcs is not None:
         src_service, mtype, mid = 'musiclink', 'track', next(iter(forced_isrcs))
+    elif apple_src:
+        src_service, (mtype, mid) = 'applemusic', apple_src
     else:
         src_service, mtype, mid = parse_media_url(link)
     # Only real download services (qobuz/tidal/deezer) join the candidate pool.
-    # A Spotify source is metadata-only: it supplies ISRCs, never FLAC.
+    # A Spotify source is metadata-only: it supplies ISRCs, never FLAC. An Apple
+    # source is already active and keeps its place (last): it still loses ties.
     if src_service in ALL_SERVICES and src_service not in active:
         active = [src_service] + active
         prefer = [src_service] + [s for s in prefer if s != src_service]
@@ -1896,8 +1945,6 @@ def main():
         f'{"credited=" + str(credited) + "; " if mtype == "artist" else ""}'
         f'dedup={not args.no_dedup and cfg["dedup_with_library"]}')
 
-    os.chdir(SCRIPT_DIR)
-    core = Core()
     try:
         union = {}  # isrc -> {service: (id, bd, sr)}
         artist_name = ''  # set below for artist links; kept '' for album/track/playlist
@@ -2143,8 +2190,13 @@ def main():
                 f'tried service(s) for THIS account (restricted / unavailable here; '
                 f'the FLAC may exist in the catalog or for another account):')
             for isrc in unrecovered:
-                tried = '/'.join(tried_by_isrc.get(isrc) or order_by_isrc.get(isrc, [])) or '?'
-                log(f'    {isrc}  (tried: {tried})')
+                tried_list = tried_by_isrc.get(isrc) or order_by_isrc.get(isrc, [])
+                tried = '/'.join(tried_list) or '?'
+                # every other active service was also probed by ISRC: say so, so a
+                # single "tried" service doesn't read as "nobody else was asked"
+                no_flac = '/'.join(s for s in prefer if s not in tried_list)
+                log(f'    {isrc}  (tried: {tried}'
+                    f'{"; no playable FLAC on: " + no_flac if no_flac else ""})')
 
         # ---- optional: verify hi-res authenticity of what was just downloaded ----
         fake_rows = []

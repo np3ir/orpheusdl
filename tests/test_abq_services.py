@@ -64,6 +64,19 @@ def test_apple_probe_keeps_best_lossless_edition(apple):
     assert abq.probe_isrc(core, 'applemusic', 'Z') is None   # not on Apple
 
 
+def test_apple_album_source_seeds_exact_songs(apple):
+    # Apple's ISRC search misses part of its catalog: songs named by the link itself
+    # must become candidates without it (and unplayable ones must not).
+    api = _FakeApple()
+    api.album_songs = lambda mid: [{'id': 7, 'attributes': {'isrc': 'a1'}, 'q': (24, 48.0)},
+                                   {'id': 8, 'attributes': {'isrc': 'B2'}, 'q': None}]
+    api.songs_by_isrc = lambda isrcs: pytest.fail('ISRC search must not be needed')
+    core = apple(api)
+    assert abq.source_isrcs(core, 'applemusic', 'album', '1') == {'A1', 'B2'}
+    assert abq.probe_isrc(core, 'applemusic', 'A1') == ('7', 24, 48.0)
+    assert abq.probe_isrc(core, 'applemusic', 'B2') is None
+
+
 def test_apple_unavailable_is_skipped_once(apple, capsys):
     core = apple(_FakeApple(fail=True))
     assert abq.probe_isrc(core, 'applemusic', 'X') is None

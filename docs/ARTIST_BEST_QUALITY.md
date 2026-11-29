@@ -147,6 +147,9 @@ skip). Positive matches are re-verified against the real file on disk.
   recording. The ALAC is converted losslessly to FLAC. If the wrapper is down, abq
   says so once and carries on without Apple. Switch it off with
   `"disabled_services": ["applemusic"]`.
+  An Apple Music **song or album link** is read from Apple itself (its exact track
+  list and songs, even the ones Apple's ISRC search misses); other Apple links, or
+  any Apple link while Apple is unavailable, still go through MusicLink.
 - For an **artist** link, only tracks the artist **actually performs** are kept:
   other artists' tracks that ride along on compilations / Various-Artists albums
   listed under the artist are skipped (override with `--all-album-tracks`). A
@@ -303,6 +306,10 @@ Los positivos se re-verifican contra el archivo real en disco.
   si su calidad es **estrictamente mayor** o nadie más tiene la grabación. El ALAC se
   convierte a FLAC sin pérdida. Si el wrapper está caído, abq lo avisa una vez y
   sigue sin Apple. Se apaga con `"disabled_services": ["applemusic"]`.
+  Un enlace de **canción o álbum de Apple Music** se lee del propio Apple (su lista
+  exacta de temas y canciones, incluso las que la búsqueda por ISRC de Apple no
+  encuentra); los demás enlaces de Apple, o cualquiera si Apple no está disponible,
+  siguen pasando por MusicLink.
 - En un enlace de **artista**, solo se conservan los temas que el artista
   **realmente interpreta**: los temas de otros artistas que vienen en recopilatorios
   / álbumes Various Artists listados bajo el artista se saltan (se puede forzar con
