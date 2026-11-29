@@ -233,3 +233,30 @@ def test_no_matching_vote_falls_back_to_name_search(monkeypatch):
     monkeypatch.setattr(abq, '_artist_id_by_isrc', lambda core, svc, i: 'oscu')
     monkeypatch.setattr(abq, 'artist_name_of', lambda core, svc, aid: 'Oscu')
     assert abq.resolve_artist(_Core(), 'deezer', ['i1'], 'Luck Ra') == ('13971299', 'name')
+
+
+def test_deezer_enumeration_drops_tracks_without_flac(monkeypatch):
+    monkeypatch.setattr(abq.time, 'sleep', lambda s: None)
+
+    class _Dz:
+        def get_artist_album_ids(self, aid, start, page, credited):
+            return ['10'] if start == 0 else []
+
+        def get_album(self, aid):
+            songs = [{'SNG_ID': 1, 'ISRC': 'flac1', 'FILESIZE_FLAC': '31308384',
+                      'ART_ID': '5', 'ARTISTS': [{'ART_ID': '5', 'ART_NAME': 'Angel'}]},
+                     {'SNG_ID': 2, 'ISRC': 'mp3only', 'FILESIZE_FLAC': '0',
+                      'ART_ID': '5', 'ARTISTS': [{'ART_ID': '5', 'ART_NAME': 'Angel'}]}]
+            return {'SONGS': {'data': songs}}
+
+    out = abq.enumerate_deezer(_Dz(), '5', False, artist_name='Angel')
+    assert set(out) == {'FLAC1'}
+
+
+def test_mixed_same_name_profile_keeps_only_shared_recordings():
+    src = {f'S{i}' for i in range(10)}
+    mixed = {i: ('1', 16, 44.1) for i in list(src)[:2] + [f'X{i}' for i in range(40)]}
+    assert set(abq._trim_mixed_profile('deezer', src, mixed, 'Angel')) == set(list(src)[:2])
+    # a normal profile with a few extra releases is left alone
+    normal = {i: ('1', 16, 44.1) for i in list(src) + ['X1', 'X2', 'X3']}
+    assert abq._trim_mixed_profile('deezer', src, normal, 'Angel') == normal

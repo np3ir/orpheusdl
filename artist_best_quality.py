@@ -80,6 +80,9 @@ TARGET_ALIASES = {
 # fast and returns album.artist.id. A name-search fallback + ISRC-overlap check
 # still guards every non-ISRC resolution.
 ISRC_RESOLVE_SERVICES = ('qobuz', 'tidal', 'deezer', 'applemusic')
+# Below this share of a profile found in the source, a much bigger profile is
+# treated as several same-name artists merged together (see _trim_mixed_profile).
+MIXED_PROFILE_SHARE = 0.25
 
 
 def log(*a):
@@ -891,6 +894,7 @@ def enumerate_deezer(session, artist_id, credited, max_albums=0, artist_filter=T
     skipped_albums = 0
     failed_albums = []
     unavailable = 0
+    lossy = 0
     album_ids, start, page = [], 0, 200
     while True:
         batch = call_timeout(
@@ -933,6 +937,9 @@ def enumerate_deezer(session, artist_id, credited, max_albums=0, artist_filter=T
             if artist_filter and not _artist_on_track(tr, 'deezer', artist_id, artist_name):
                 skipped += 1
                 continue
+            if str(tr.get('FILESIZE_FLAC', '')) == '0':  # Deezer has no FLAC of this one
+                lossy += 1
+                continue
             _TITLES.setdefault(isrc, tr.get('SNG_TITLE') or '')
             _keep_best(out, isrc, (str(tid), 16, 44.1))  # Deezer FLAC = 16/44.1
         time.sleep(0.1)
@@ -944,6 +951,8 @@ def enumerate_deezer(session, artist_id, credited, max_albums=0, artist_filter=T
         log(f'  deezer: skipped {skipped} track(s) not performed by this artist')
     if unavailable:
         log(f'  deezer: skipped {unavailable} track(s) not yet streamable (pre-release/unavailable)')
+    if lossy:
+        log(f'  deezer: skipped {lossy} track(s) without FLAC on Deezer')
     _report_failed_albums('deezer', failed_albums)
     return out
 
@@ -1025,6 +1034,8 @@ ENUMERATORS = {'qobuz': enumerate_qobuz, 'tidal': enumerate_tidal, 'deezer': enu
 _ENUM_CACHE_DIR = os.path.join(CONFIG_DIR, 'enum_cache')
 _ENUM_TTL_DAYS = 30
 _LAST_ALBUM_IDS = {}  # (svc, artist_id) -> sorted album-id list, set by each enumerate_*
+# Bumped when one service's enumeration changes, so only its old caches go stale.
+_ENUM_SVC_VERSION = {'deezer': 'd2'}  # d2: tracks without FLAC (FILESIZE_FLAC 0) are dropped
 
 
 def _enum_sig(credited, own_albums_only, artist_filter):
@@ -1120,7 +1131,8 @@ def enumerate_cached(svc, session, artist_id, credited, max_albums, artist_filte
     if not use_cache or max_albums:
         return real(session, artist_id, credited, max_albums, artist_filter,
                     own_albums_only, artist_name)
-    path = _enum_cache_file(svc, artist_id, _enum_sig(credited, own_albums_only, artist_filter))
+    path = _enum_cache_file(svc, artist_id, _enum_sig(credited, own_albums_only, artist_filter)
+                            + _ENUM_SVC_VERSION.get(svc, ''))
     cached = _read_enum_cache(path)
     if cached is not None:
         current = _album_ids(svc, session, artist_id, credited)
@@ -1178,6 +1190,22 @@ def _keep_best(mapping, isrc, cand):
 # --------------------------------------------------------------------------- #
 # Equivalent-artist resolution on the other services (by ISRC, name fallback)
 # --------------------------------------------------------------------------- #
+def _trim_mixed_profile(svc, src_set, mp, artist_name):
+    """Some services file every artist sharing a common name ('Angel') under one
+    profile. When only a small part of that profile is in the source discography and
+    the rest is bigger than the whole source, it is not the same artist's catalogue:
+    keep just the shared recordings (as alternative sources), add nothing else."""
+    if not src_set or not mp:
+        return mp
+    shared = src_set & set(mp)
+    if len(shared) < MIXED_PROFILE_SHARE * len(mp) and len(mp) - len(shared) > len(src_set):
+        log(f'  ⚠️ {svc}: only {len(shared)} of its {len(mp)} recordings are in the source -> '
+            f'looks like several artists named "{artist_name}" in one profile; '
+            f'using only the {len(shared)} shared one(s)')
+        return {i: mp[i] for i in shared}
+    return mp
+
+
 def resolve_artist(core, service, sample_isrcs, artist_name):
     """Return (artist_id, method) where method is 'isrc' (trusted) or 'name'
     (needs an ISRC-overlap check afterwards)."""
@@ -2099,6 +2127,7 @@ def main():
                             f'"{artist_name}"; discarding {len(mp)} tracks.')
                         continue
                     log(f'  {svc}: {overlap} shared ISRC(s) with source (name match verified)')
+                mp = _trim_mixed_profile(svc, src_set, mp, artist_name)
                 per_service[svc] = mp
                 log(f'  {svc}: {len(mp)} recordings with ISRC')
 

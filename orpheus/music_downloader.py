@@ -1435,6 +1435,13 @@ class Downloader:
             return True
         return False
 
+    @staticmethod
+    def _is_permanent_track_error(exc):
+        """True for answers that do not change on retry: the service has no FLAC of the
+        track, or does not have the track at all for this account/region."""
+        err_str = str(exc).lower()
+        return 'native flac unavailable' in err_str or 'might be region-locked' in err_str
+
     def _service_key(self):
         """Normalized service name for error messages (e.g. 'applemusic', 'deezer')."""
         return (self.service_name or '').lower().replace(' ', '') if hasattr(self, 'service_name') and self.service_name else 'service'
@@ -5188,8 +5195,8 @@ class Downloader:
                     d_print(f'=== {symbols["error"]} Track failed ===', drop_level=header_drop_level)
                     return return_with_blank_line(None, failure_reason=msg)
 
-                # For other exceptions, retry if we have attempts left
-                if attempt < max_retries - 1:
+                # For other exceptions, retry if we have attempts left (and it could help)
+                if attempt < max_retries - 1 and not self._is_permanent_track_error(e):
                     err_short = type(last_exception).__name__
                     self.print(f'[Retry {attempt + 1}/{max_retries}] Error for {display_track_id} ({err_short}), retrying in {retry_delay}s...')
                     time.sleep(retry_delay)
