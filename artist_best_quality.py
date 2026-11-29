@@ -54,7 +54,10 @@ from utils import deezer_public
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_DIR = os.path.join(SCRIPT_DIR, 'config')
 SETTINGS_PATH = os.path.join(CONFIG_DIR, 'settings.json')
-ALL_SERVICES = ('qobuz', 'tidal', 'deezer')
+# applemusic is probe-only (no discography enumeration): its ALAC is matched by ISRC
+# against the union and converted to FLAC by modules/applemusic. Listed last, so a
+# quality tie always goes to the other services.
+ALL_SERVICES = ('qobuz', 'tidal', 'deezer', 'applemusic')
 
 # netloc substring -> service
 NETLOC_MAP = {
@@ -118,6 +121,8 @@ def track_url(service, tid):
         return f'https://tidal.com/browse/track/{tid}'
     if service == 'deezer':
         return f'https://www.deezer.com/track/{tid}'
+    if service == 'applemusic':
+        return f'https://music.apple.com/us/song/{tid}'
     raise ValueError(service)
 
 
@@ -1186,11 +1191,64 @@ def _artist_id_by_isrc(core, service, isrc):
 # --------------------------------------------------------------------------- #
 # Per-ISRC probe: does `service` have this recording, and at what FLAC quality?
 # --------------------------------------------------------------------------- #
+# --------------------------------------------------------------------------- #
+# Apple Music (probe-only): ISRC -> best ALAC edition, via modules/applemusic
+# --------------------------------------------------------------------------- #
+_APPLE = {'api': None, 'off': False}
+_APPLE_ISRC_CACHE = {}   # ISRC -> (song_id, bit_depth, sample_rate) | None (no lossless on Apple)
+_APPLE_EDITIONS = 3      # editions per ISRC whose HLS master is read for the real quality
+
+
+def _apple_api(core):
+    """The module's Apple Music API client, or None (wrapper down / no session /
+    module missing). Apple is optional: abq carries on with the other services."""
+    if _APPLE['off']:
+        return None
+    if _APPLE['api'] is None:
+        try:
+            api = core.session('applemusic')
+            if api is None:
+                raise RuntimeError('modules/applemusic is not installed')
+            api.headers()
+            _APPLE['api'] = api
+        except Exception as e:
+            log(f'  applemusic: unavailable ({e}); continuing without it')
+            _APPLE['off'] = True
+            return None
+    return _APPLE['api']
+
+
+def _apple_isrc_fetch(core, isrcs):
+    """Fill _APPLE_ISRC_CACHE for these ISRCs: 25 per catalog request, then the HLS
+    master of each lossless edition for its real (bit depth, sample rate)."""
+    todo = sorted({i.strip().upper() for i in isrcs if i} - set(_APPLE_ISRC_CACHE))
+    api = _apple_api(core) if todo else None
+    if not api:
+        return
+    songs = call_timeout(lambda: api.songs_by_isrc(todo), 60 + 5 * len(todo), default=None,
+                         label=f'applemusic ISRC lookup ({len(todo)})')
+    if songs is None:
+        return  # lookup failed: leave uncached, probes answer None
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = [(isrc, s) for isrc, eds in songs.items() for s in eds[:_APPLE_EDITIONS]]
+    with ThreadPoolExecutor(8) as ex:
+        quals = list(ex.map(lambda j: api.alac_quality(j[1]), jobs))
+    best = {}
+    for (isrc, s), q in zip(jobs, quals):
+        if q and (isrc not in best or q > best[isrc][1:]):
+            best[isrc] = (str(s['id']), q[0], q[1])
+    for isrc in todo:
+        _APPLE_ISRC_CACHE[isrc] = best.get(isrc)
+
+
 def probe_isrc(core, service, isrc):
     """Return (track_id, bit_depth, sample_rate) if `service` has this ISRC as a
     FLAC candidate, else None. Used for track/album/playlist links, where there
     is no artist to enumerate -- each recording is looked up directly by ISRC."""
     up = isrc.strip().upper()
+    if service == 'applemusic':
+        _apple_isrc_fetch(core, [up])
+        return _APPLE_ISRC_CACHE.get(up)
     if service == 'tidal':
         hit = _tidal_guest_isrc(up)
         if hit is not _TIDAL_MISS:
@@ -1686,7 +1744,7 @@ def main():
 
     ap = argparse.ArgumentParser(
         description='Download an artist/album/playlist/track/mix as best-quality FLAC across '
-                    'Tidal/Deezer/Qobuz (matched by ISRC).')
+                    'Tidal/Deezer/Qobuz/Apple Music (matched by ISRC; Apple ALAC is converted to FLAC).')
     ap.add_argument('url', help='Tidal/Deezer/Qobuz/Spotify URL: artist, album, playlist or track '
                                 '(or a tidal.com/mix/... link). '
                                 '(Spotify is a metadata-only source: audio comes from the other services.)')
@@ -1695,7 +1753,8 @@ def main():
     ap.add_argument('--exact', action='store_true',
                     help='With hires/24: skip a track if no hi-res exists instead of falling back to 16-bit.')
     ap.add_argument('--services', default=None,
-                    help='Comma list / order of services to use, e.g. "qobuz,tidal". Default: config prefer_order.')
+                    help='Comma list / order of services to use, e.g. "qobuz,tidal,applemusic". '
+                         'Default: config prefer_order.')
     ap.add_argument('--credited', dest='credited', action='store_true', default=None,
                     help='Include albums the artist only appears on (credited/appears-on).')
     ap.add_argument('--no-credited', dest='credited', action='store_false',
@@ -1863,8 +1922,8 @@ def main():
 
             # ---- resolve + enumerate the other services ----
             for svc in active:
-                if svc == src_service:
-                    continue
+                if svc == src_service or svc not in ENUMERATORS:
+                    continue  # probe-only services (applemusic) join after the union
                 log(f'\nResolving artist on {svc}...')
                 aid, method = resolve_artist(core, svc, sample_isrcs, artist_name)
                 if not aid:
@@ -1889,6 +1948,16 @@ def main():
                 for isrc, cand in mp.items():
                     union.setdefault(isrc, {})[svc] = cand
             log(f'\nUnion: {len(union)} unique recordings across {", ".join(per_service)}')
+            if 'applemusic' in active and union:
+                log(f'Checking Apple Music for the {len(union)} recording(s) by ISRC...')
+                _apple_isrc_fetch(core, union.keys())
+                hits = 0
+                for isrc in union:
+                    cand = _APPLE_ISRC_CACHE.get(isrc)
+                    if cand:
+                        union[isrc]['applemusic'] = cand
+                        hits += 1
+                log(f'  applemusic: {hits} recording(s) with lossless ALAC')
         else:
             # ---- track / album / playlist: read the source ISRCs, then look each
             # recording up on every service and keep the best FLAC ----
@@ -1897,6 +1966,8 @@ def main():
             log(f'  {len(isrcs)} recording(s) with ISRC in the {mtype}')
             if 'tidal' in active:
                 _tidal_guest_isrc_fetch(sorted(isrcs))  # 20 ISRCs per guest request
+            if 'applemusic' in active:
+                _apple_isrc_fetch(core, isrcs)          # 25 ISRCs per catalog request
             for i, isrc in enumerate(sorted(isrcs), 1):
                 for svc in active:
                     cand = probe_isrc(core, svc, isrc)

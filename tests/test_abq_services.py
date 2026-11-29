@@ -8,12 +8,72 @@ def cfg(**kw):
 
 
 def test_missing_services_are_appended_by_default():
-    assert cfg(prefer_order=['tidal', 'deezer'])['prefer_order'] == ['tidal', 'deezer', 'qobuz']
+    assert cfg(prefer_order=['tidal', 'deezer'])['prefer_order'] == ['tidal', 'deezer', 'qobuz', 'applemusic']
+
+
+# ---- Apple Music (probe-only, last in the default order) ---- #
+class _FakeApple:
+    def __init__(self, songs=None, fail=False):
+        self.songs, self.fail = songs or {}, fail
+
+    def headers(self):
+        if self.fail:
+            raise RuntimeError('wrapper down')
+
+    def songs_by_isrc(self, isrcs):
+        return {i: self.songs[i] for i in isrcs if i in self.songs}
+
+    def alac_quality(self, song):
+        return song.get('q')
+
+
+class _FakeCore:
+    def __init__(self, api):
+        self.api = api
+
+    def session(self, name):
+        assert name == 'applemusic'
+        return self.api
+
+
+@pytest.fixture
+def apple(monkeypatch):
+    monkeypatch.setattr(abq, '_APPLE', {'api': None, 'off': False})
+    monkeypatch.setattr(abq, '_APPLE_ISRC_CACHE', {})
+    return lambda api: _FakeCore(api)
+
+
+def test_apple_is_last_by_default():
+    assert cfg()['prefer_order'][-1] == 'applemusic'
+
+
+def test_apple_loses_quality_tie_and_wins_when_strictly_better():
+    prefer = cfg()['prefer_order']
+    tie = {'qobuz': ('1', 24, 44.1), 'applemusic': ('9', 24, 44.1)}
+    better = {'qobuz': ('1', 24, 44.1), 'applemusic': ('9', 24, 96.0)}
+    assert abq.choose_service(tie, 'best', prefer)[0] == 'qobuz'
+    assert abq.choose_service(better, 'best', prefer)[0] == 'applemusic'
+    assert abq.choose_service(better, 'lossless', prefer)[0] == 'qobuz'
+
+
+def test_apple_probe_keeps_best_lossless_edition(apple):
+    core = apple(_FakeApple({'X': [{'id': 1, 'q': (16, 44.1)}, {'id': 2, 'q': (24, 96.0)}],
+                             'Y': [{'id': 3, 'q': None}]}))
+    assert abq.probe_isrc(core, 'applemusic', 'x') == ('2', 24, 96.0)
+    assert abq.probe_isrc(core, 'applemusic', 'Y') is None   # lossy-only on Apple
+    assert abq.probe_isrc(core, 'applemusic', 'Z') is None   # not on Apple
+
+
+def test_apple_unavailable_is_skipped_once(apple, capsys):
+    core = apple(_FakeApple(fail=True))
+    assert abq.probe_isrc(core, 'applemusic', 'X') is None
+    assert abq.probe_isrc(core, 'applemusic', 'Y') is None
+    assert capsys.readouterr().out.count('applemusic: unavailable') == 1
 
 
 def test_disabled_service_is_never_used():
     out = cfg(prefer_order=['qobuz', 'tidal', 'deezer'], disabled_services=['Qobuz'])
-    assert out['prefer_order'] == ['tidal', 'deezer']
+    assert out['prefer_order'] == ['tidal', 'deezer', 'applemusic']
 
 
 def test_disabling_every_service_is_refused():

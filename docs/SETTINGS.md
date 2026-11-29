@@ -198,6 +198,11 @@ README. One shared option:
 |---|---|
 | `rate_limit_rpm` | Max requests per minute to that service, to protect your account (lower = gentler; `0` = no limit). |
 
+`applemusic` (optional module) has no login of its own: the account lives in
+Wrapper-v2. Its fields are `wrapper_url` (keep it on `127.0.0.1`), `gamdl_path`
+(empty = `gamdl` on PATH), `wsl_distro` (WSL distro to start when the wrapper is
+down; empty = never start anything) and `storefront` (empty = the account's own).
+
 Your accounts are private and this file is **not** uploaded to GitHub.
 
 ---
@@ -393,6 +398,11 @@ cada servicio. Una opción común:
 | Opción | Qué hace |
 |---|---|
 | `rate_limit_rpm` | Máximo de peticiones por minuto a ese servicio, para proteger tu cuenta (menor = más suave; `0` = sin límite). |
+
+`applemusic` (módulo opcional) no tiene login propio: la cuenta vive en Wrapper-v2.
+Sus campos son `wrapper_url` (déjalo en `127.0.0.1`), `gamdl_path` (vacío = `gamdl`
+del PATH), `wsl_distro` (distro de WSL que se arranca si el wrapper está caído;
+vacío = no arrancar nada) y `storefront` (vacío = la tienda de la propia cuenta).
 
 **MusicLink** (opcional): para que `abq` lea enlaces de plataformas que no conoce (Apple Music, YouTube Music, Amazon Music, Pandora…) y también enlaces de pista o álbum de Spotify sin gastar la cuota de su API.
 
