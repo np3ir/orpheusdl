@@ -1191,10 +1191,18 @@ def resolve_artist(core, service, sample_isrcs, artist_name):
                 votes[aid] = votes.get(aid, 0) + 1
             if sum(votes.values()) >= 6:
                 break
-        if votes:
-            best = max(votes, key=votes.get)
-            log(f'  {service}: artist id {best} (ISRC match, {votes[best]} votes)')
-            return best, 'isrc'
+        # A vote is the track's FIRST artist, so an artist with many features can see
+        # its votes spread over the lead artists of those collabs: only trust an id
+        # whose name matches the source artist (else fall back to the name search).
+        target = _norm(artist_name)
+        for cand in sorted(votes, key=votes.get, reverse=True):
+            name = artist_name_of(core, service, cand) if target else None
+            if target and not _name_matches(target, _norm(name)):
+                log(f'  {service}: ISRC vote for {cand} ("{name}", {votes[cand]} votes) '
+                    f'is not "{artist_name}" -> ignored')
+                continue
+            log(f'  {service}: artist id {cand} (ISRC match, {votes[cand]} votes)')
+            return cand, 'isrc'
     # name search via the module interface (also the fallback for ISRC services)
     if artist_name:
         try:

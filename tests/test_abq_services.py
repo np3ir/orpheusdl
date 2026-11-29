@@ -210,3 +210,26 @@ def test_complete_enumeration_is_cached(monkeypatch, tmp_path):
                            lambda *a, **k: {'ISRC1': ('1', 16, 44.1)})
     abq.enumerate_cached('qobuz', None, 1, False, 0, True, False, 'X')
     assert os.path.exists(path)
+
+
+def test_isrc_vote_for_another_artist_is_not_trusted(monkeypatch):
+    # Luck Ra case: votes go to the lead artist of each collab; one of them must
+    # not be taken as the source artist just because it has the most votes.
+    votes = {'i1': 'oscu', 'i2': 'londra', 'i3': 'luck'}
+    names = {'oscu': 'Oscu', 'londra': 'Paulo Londra', 'luck': 'Luck Ra'}
+    monkeypatch.setattr(abq, '_artist_id_by_isrc', lambda core, svc, i: votes[i])
+    monkeypatch.setattr(abq, 'artist_name_of', lambda core, svc, aid: names[aid])
+    assert abq.resolve_artist(None, 'deezer', ['i1', 'i2', 'i3'], 'Luck Ra') == ('luck', 'isrc')
+
+
+def test_no_matching_vote_falls_back_to_name_search(monkeypatch):
+    class _Item:
+        result_id, name = '13971299', 'Luck Ra'
+
+    class _Core:
+        def module(self, svc):
+            return type('M', (), {'search': lambda self, *a, **k: [_Item()]})()
+
+    monkeypatch.setattr(abq, '_artist_id_by_isrc', lambda core, svc, i: 'oscu')
+    monkeypatch.setattr(abq, 'artist_name_of', lambda core, svc, aid: 'Oscu')
+    assert abq.resolve_artist(_Core(), 'deezer', ['i1'], 'Luck Ra') == ('13971299', 'name')
