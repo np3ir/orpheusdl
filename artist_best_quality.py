@@ -425,6 +425,9 @@ def _report_failed_albums(service, failed):
 # they can be revisited after their release date.
 _PRERELEASE = []  # list of (service, isrc, available_from, title)
 _TITLES = {}      # isrc -> track title, captured during enumeration for the pendientes log
+# Recordings a service lists for the artist but cannot serve (pulled from TIDAL): it is
+# not offered as their source, but they are still looked up on the other services.
+_ORPHAN_ISRCS = set()
 
 
 def _fmt_avail(v):
@@ -675,9 +678,9 @@ def _tidal_guest_isrc_query(isrcs):
             bd, sr = _tidal_guest_quality(at.get('mediaTags'))
             arts = ((t.get('relationships') or {}).get('artists') or {}).get('data') or []
             art_id = str(arts[0]['id']) if arts and arts[0].get('id') else None
-            avail = at.get('availability')  # same rule as enumerate_tidal: None -> keep
+            avail = at.get('availability')  # same rule as enumerate_tidal: no STREAM -> not usable
             out.setdefault(isrc, []).append((str(t['id']), bd, sr, art_id,
-                                             avail is None or 'STREAM' in avail))
+                                             bool(avail) and 'STREAM' in avail))
         path = (j.get('links') or {}).get('next')
         if path:
             time.sleep(0.03)
@@ -743,7 +746,7 @@ def enumerate_tidal(session, artist_id, credited, max_albums=0, artist_filter=Tr
         return _enumerate_tidal_auth(session, artist_id, credited, max_albums,
                                      artist_filter, own_albums_only, artist_name)
     out = {}
-    skipped = skipped_albums = unavailable = 0
+    skipped = skipped_albums = unavailable = pulled = 0
     failed_albums = []
     album_ids, alb_artist_ids, alb_date = [], {}, {}
     # include=albums.artists (not just albums): per the TIDAL API reference a
@@ -789,7 +792,7 @@ def enumerate_tidal(session, artist_id, credited, max_albums=0, artist_filter=Tr
                 if not (isrc and tid and bd):  # bd==0 -> lossy, not a FLAC source
                     continue
                 avail = at.get('availability')
-                if avail is not None and 'STREAM' not in avail:  # explicitly not streamable (pre-release/pulled); None -> keep
+                if avail is not None and 'STREAM' not in avail:  # explicitly not streamable (pre-release)
                     unavailable += 1
                     _PRERELEASE.append(('tidal', isrc, _fmt_avail(alb_date.get(aid)), at.get('title') or ''))
                     continue
@@ -811,6 +814,12 @@ def enumerate_tidal(session, artist_id, credited, max_albums=0, artist_filter=Tr
                         skipped += 1
                         continue
                 _TITLES.setdefault(isrc, at.get('title') or '')
+                if avail is None:
+                    # No availability at all: the guest catalog still lists it but the
+                    # account API answers 404 "not found" (pulled/replaced releases).
+                    pulled += 1
+                    _ORPHAN_ISRCS.add(isrc)
+                    continue
                 _keep_best(out, isrc, (str(tid), bd, sr))
         if not got_any:
             failed_albums.append(aid)
@@ -821,6 +830,8 @@ def enumerate_tidal(session, artist_id, credited, max_albums=0, artist_filter=Tr
         log(f'  tidal: skipped {skipped} track(s) not performed by this artist')
     if unavailable:
         log(f'  tidal: skipped {unavailable} track(s) not yet streamable (pre-release/unavailable)')
+    if pulled:
+        log(f'  tidal: skipped {pulled} track(s) no longer available (pulled/replaced releases)')
     _report_failed_albums('tidal', failed_albums)
     return out
 
@@ -1035,7 +1046,8 @@ _ENUM_CACHE_DIR = os.path.join(CONFIG_DIR, 'enum_cache')
 _ENUM_TTL_DAYS = 30
 _LAST_ALBUM_IDS = {}  # (svc, artist_id) -> sorted album-id list, set by each enumerate_*
 # Bumped when one service's enumeration changes, so only its old caches go stale.
-_ENUM_SVC_VERSION = {'deezer': 'd2'}  # d2: tracks without FLAC (FILESIZE_FLAC 0) are dropped
+_ENUM_SVC_VERSION = {'deezer': 'd2',  # d2: tracks without FLAC (FILESIZE_FLAC 0) are dropped
+                     'tidal': 't2'}   # t2: tracks with no availability (pulled) are dropped
 
 
 def _enum_sig(credited, own_albums_only, artist_filter):
@@ -1063,7 +1075,7 @@ def _read_enum_cache(path):
     return data
 
 
-def _write_enum_cache(path, out, titles_delta, pre_delta, album_ids):
+def _write_enum_cache(path, out, titles_delta, pre_delta, album_ids, orphans=()):
     try:
         os.makedirs(_ENUM_CACHE_DIR, exist_ok=True)
         tmp = f'{path}.{os.getpid()}.tmp'
@@ -1071,7 +1083,7 @@ def _write_enum_cache(path, out, titles_delta, pre_delta, album_ids):
             json.dump({'ts': time.time(),
                        'out': {k: list(v) for k, v in out.items()},
                        'titles': titles_delta, 'prerelease': pre_delta,
-                       'album_ids': album_ids}, f)
+                       'album_ids': album_ids, 'orphans': list(orphans)}, f)
         os.replace(tmp, path)
     except Exception:
         pass
@@ -1138,12 +1150,14 @@ def enumerate_cached(svc, session, artist_id, credited, max_albums, artist_filte
         current = _album_ids(svc, session, artist_id, credited)
         if current is not None and current == (cached.get('album_ids') or []):
             _TITLES.update(cached.get('titles') or {})
+            _ORPHAN_ISRCS.update(cached.get('orphans') or [])
             for row in cached.get('prerelease') or []:
                 _PRERELEASE.append(tuple(row))
             log(f'  {svc}: {len(cached["out"])} recordings (cache hit, fresh -> no track calls)')
             return {k: tuple(v) for k, v in cached['out'].items()}
         log(f'  {svc}: cache stale (new/changed albums) -> re-enumerating')
     t_before = set(_TITLES)
+    o_before = set(_ORPHAN_ISRCS)
     p_before = len(_PRERELEASE)
     f_before = _FAILED_ALBUMS_TOTAL[0]
     out = real(session, artist_id, credited, max_albums, artist_filter,
@@ -1156,7 +1170,8 @@ def enumerate_cached(svc, session, artist_id, credited, max_albums, artist_filte
         # cache it, or the next run would see a "fresh" cache that is missing tracks.
         log(f'  {svc}: incomplete enumeration -> not cached (next run will read it again)')
         return out
-    _write_enum_cache(path, out, titles_delta, pre_delta, album_ids)
+    _write_enum_cache(path, out, titles_delta, pre_delta, album_ids,
+                      sorted(_ORPHAN_ISRCS - o_before))
     return out
 
 
@@ -1190,6 +1205,27 @@ def _keep_best(mapping, isrc, cand):
 # --------------------------------------------------------------------------- #
 # Equivalent-artist resolution on the other services (by ISRC, name fallback)
 # --------------------------------------------------------------------------- #
+def _adopt_orphans(core, union, active):
+    """Look up on the other services the recordings a service listed but cannot
+    serve (_ORPHAN_ISRCS), and add the ones found to the union."""
+    orphans = sorted(i for i in _ORPHAN_ISRCS if i not in union)
+    if not orphans:
+        return
+    log(f'Looking up {len(orphans)} recording(s) TIDAL no longer serves on the other services...')
+    if 'applemusic' in active and _apple_api(core):
+        _apple_isrc_fetch(core, orphans)  # one batched lookup instead of one per ISRC
+    found = 0
+    for isrc in orphans:
+        for svc in active:
+            if svc == 'tidal':
+                continue
+            cand = probe_isrc(core, svc, isrc)
+            if cand:
+                union.setdefault(isrc, {})[svc] = cand
+        found += isrc in union
+    log(f'  {found} of them found elsewhere')
+
+
 def _trim_mixed_profile(svc, src_set, mp, artist_name):
     """Some services file every artist sharing a common name ('Angel') under one
     profile. When only a small part of that profile is in the source discography and
@@ -2084,6 +2120,7 @@ def main():
 
     try:
         union = {}  # isrc -> {service: (id, bd, sr)}
+        _ORPHAN_ISRCS.clear()
         artist_name = ''  # set below for artist links; kept '' for album/track/playlist
 
         # A Spotify artist (or any Spotify link) has no FLAC and no enumerator, so
@@ -2135,6 +2172,7 @@ def main():
                 for isrc, cand in mp.items():
                     union.setdefault(isrc, {})[svc] = cand
             log(f'\nUnion: {len(union)} unique recordings across {", ".join(per_service)}')
+            _adopt_orphans(core, union, active)
             # Recordings the Apple discography did not list (other artist ids, other
             # releases) may still be on Apple: look those up by ISRC.
             rest = [i for i in union if 'applemusic' not in union[i]]

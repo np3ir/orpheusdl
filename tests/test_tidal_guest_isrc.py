@@ -7,7 +7,8 @@ import pytest
 abq = pytest.importorskip('artist_best_quality')
 
 
-def track(tid, isrc, tags=('LOSSLESS',), artist='7', availability=None):
+def track(tid, isrc, tags=('LOSSLESS',), artist='7', availability=('STREAM',)):
+    # availability=None -> the field is absent (pulled release: account answers 404)
     at = {'isrc': isrc, 'mediaTags': list(tags), 'title': f't{tid}'}
     if availability is not None:
         at['availability'] = list(availability)
@@ -151,3 +152,29 @@ def test_enumerate_requests_album_artists_and_own_albums_only_skips(guest, monke
     out = abq.enumerate_tidal(None, '7', credited=False, own_albums_only=True, artist_name='Me')
     assert 'include=albums.artists' in fake.paths[0]
     assert set(out) == {'ISRCA1'}  # A2 (credited to another artist) skipped
+
+
+def test_track_without_availability_is_not_offered(guest, monkeypatch):
+    # Heart / Lil Nas X case: the guest catalog still lists a pulled track with no
+    # `availability`, but the account answers 404 "not found" for it.
+    monkeypatch.setattr(abq, '_tidal_guest_auth', lambda: 'guest-token')
+
+    def handler(path):
+        if path.startswith('/artists/'):
+            return {'data': [{'id': 'A1', 'type': 'albums'}],
+                    'included': [{'id': 'A1', 'type': 'albums', 'attributes': {},
+                                  'relationships': {'artists': {'data': [{'id': '7'}]}}}]}
+        return {'included': [track('1', 'OK1'), track('2', 'GONE2', availability=None)]}
+    guest(handler)
+    assert set(abq.enumerate_tidal(None, "7", credited=False, artist_name="Me")) == {"OK1"}
+    assert "GONE2" in abq._ORPHAN_ISRCS   # not offered, but still looked up elsewhere
+
+
+def test_pulled_tidal_recordings_are_looked_up_elsewhere(monkeypatch):
+    monkeypatch.setattr(abq, '_ORPHAN_ISRCS', {'GONE2', 'KEPT1'})
+    found = {('deezer', 'GONE2'): ('9', 16, 44.1)}
+    monkeypatch.setattr(abq, 'probe_isrc', lambda core, svc, isrc: found.get((svc, isrc)))
+    union = {'KEPT1': {'qobuz': ('1', 16, 44.1)}}
+    abq._adopt_orphans(None, union, ['tidal', 'deezer'])
+    assert union['GONE2'] == {'deezer': ('9', 16, 44.1)}   # pulled from TIDAL, on Deezer
+    assert 'tidal' not in union['GONE2']
