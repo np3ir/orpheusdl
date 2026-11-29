@@ -79,7 +79,7 @@ TARGET_ALIASES = {
 # Qobuz path below uses catalog/search (search('track', isrc)) instead, which is
 # fast and returns album.artist.id. A name-search fallback + ISRC-overlap check
 # still guards every non-ISRC resolution.
-ISRC_RESOLVE_SERVICES = ('qobuz', 'tidal', 'deezer')
+ISRC_RESOLVE_SERVICES = ('qobuz', 'tidal', 'deezer', 'applemusic')
 
 
 def log(*a):
@@ -273,7 +273,17 @@ def _track_artist_ids(track, service):
         for a in (track.get('ARTISTS') or []):
             if isinstance(a, dict) and a.get('ART_ID') is not None:
                 ids.add(str(a['ART_ID']))
+    elif service == 'applemusic':
+        for a in _apple_rel_artists(track):
+            if a.get('id') is not None:
+                ids.add(str(a['id']))
     return ids
+
+
+def _apple_rel_artists(obj):
+    """Apple Music song/album -> its relationships.artists entries."""
+    return [a for a in (((obj.get('relationships') or {}).get('artists') or {}).get('data') or [])
+            if isinstance(a, dict)]
 
 
 def _track_artist_names(track, service):
@@ -306,6 +316,10 @@ def _track_artist_names(track, service):
         for a in (track.get('ARTISTS') or []):
             if isinstance(a, dict) and a.get('ART_NAME'):
                 names.add(a['ART_NAME'])
+    elif service == 'applemusic':
+        for a in _apple_rel_artists(track):
+            if (a.get('attributes') or {}).get('name'):
+                names.add(a['attributes']['name'])
     return {_norm(n) for n in names if n}
 
 
@@ -372,6 +386,8 @@ def _album_artist_ids(album_obj, service):
         for x in (d.get('ARTISTS') or []):
             if isinstance(x, dict) and x.get('ART_ID') is not None:
                 ids.add(str(x['ART_ID']))
+    elif service == 'applemusic':
+        ids |= {str(a['id']) for a in _apple_rel_artists(album_obj) if a.get('id') is not None}
     return ids
 
 
@@ -932,7 +948,72 @@ def enumerate_deezer(session, artist_id, credited, max_albums=0, artist_filter=T
     return out
 
 
-ENUMERATORS = {'qobuz': enumerate_qobuz, 'tidal': enumerate_tidal, 'deezer': enumerate_deezer}
+def enumerate_applemusic(session, artist_id, credited, max_albums=0, artist_filter=True,
+                         own_albums_only=False, artist_name=None):
+    """Apple Music discography -> {ISRC: (song_id, bd, sr)} of its LOSSLESS songs
+    (quality read from each song's HLS master). `session` is the module's API client.
+    Apple lists the releases an artist appears on together with its own, so the
+    per-track artist filter does the same job as on the other services."""
+    out = {}
+    skipped = skipped_albums = unavailable = lossy = 0
+    failed_albums = []
+    albums = call_timeout(lambda: session.artist_albums(str(artist_id)), 120,
+                          default=None, label='applemusic discography')
+    if albums is None:
+        log('  applemusic: discography lookup failed')
+        _report_failed_albums('applemusic', ['(discography)'])
+        return out
+    _LAST_ALBUM_IDS[('applemusic', str(artist_id))] = sorted(str(a['id']) for a in albums)
+    if max_albums:
+        albums = albums[:max_albums]
+    log(f'  applemusic: {len(albums)} albums')
+    songs = []
+    for alb in albums:
+        aid = str(alb['id'])
+        if own_albums_only:
+            aids = _album_artist_ids(alb, 'applemusic')
+            if aids and str(artist_id) not in aids:
+                skipped_albums += 1
+                continue
+        tracks = fetch_album_retry(lambda: session.album_songs(aid), 45, f'applemusic album {aid}')
+        if tracks is None:
+            failed_albums.append(aid)
+            continue
+        for s in tracks:
+            at = s.get('attributes') or {}
+            isrc = _u(at.get('isrc'))
+            if not isrc:
+                continue
+            if not at.get('playParams'):  # not playable in this storefront / not released yet
+                unavailable += 1
+                continue
+            if artist_filter and not _artist_on_track(s, 'applemusic', artist_id, artist_name):
+                skipped += 1
+                continue
+            songs.append((isrc, s))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        quals = list(ex.map(lambda j: session.alac_quality(j[1]), songs))
+    for (isrc, s), q in zip(songs, quals):
+        if not q:
+            lossy += 1
+            continue
+        _TITLES.setdefault(isrc, (s.get('attributes') or {}).get('name') or '')
+        _keep_best(out, isrc, (str(s['id']), q[0], q[1]))
+    if skipped_albums:
+        log(f'  applemusic: skipped {skipped_albums} album(s) not credited to this artist')
+    if skipped:
+        log(f'  applemusic: skipped {skipped} track(s) not performed by this artist')
+    if unavailable:
+        log(f'  applemusic: skipped {unavailable} track(s) not playable in this storefront')
+    if lossy:
+        log(f'  applemusic: skipped {lossy} track edition(s) without lossless ALAC')
+    _report_failed_albums('applemusic', failed_albums)
+    return out
+
+
+ENUMERATORS = {'qobuz': enumerate_qobuz, 'tidal': enumerate_tidal, 'deezer': enumerate_deezer,
+               'applemusic': enumerate_applemusic}
 
 
 # --------------------------------------------------------------------------- #
@@ -1018,6 +1099,10 @@ def _album_ids(svc, session, artist_id, credited):
                     break
                 start += page
             return sorted(dict.fromkeys(ids))
+        if svc == 'applemusic':
+            albums = call_timeout(lambda: session.artist_albums(str(artist_id)), 60,
+                                  default=None, label='applemusic freshness')
+            return None if albums is None else sorted(str(a['id']) for a in albums)
     except Exception:
         return None
     return None
@@ -1075,6 +1160,8 @@ def artist_name_of(core, service, artist_id):
         if service == 'qobuz':
             a = s.get_artist(str(artist_id)) or {}
             return a.get('name') or (a.get('artist') or {}).get('name')
+        if service == 'applemusic':
+            return (s.artist(str(artist_id)).get('attributes') or {}).get('name')
     except Exception:
         return None
     return None
@@ -1158,6 +1245,16 @@ def _deezer_public(core, path, what):
 
 
 def _artist_id_by_isrc(core, service, isrc):
+    if service == 'applemusic':
+        api = _apple_api(core)
+        isrc = isrc.strip().upper()
+        songs = (call_timeout(lambda: api.songs_by_isrc([isrc]), 20, default=None,
+                              label=f'applemusic isrc {isrc}') or {}) if api else {}
+        for s in songs.get(isrc) or []:
+            arts = _apple_rel_artists(s)
+            if arts and arts[0].get('id') is not None:
+                return str(arts[0]['id'])
+        return None
     if service == 'deezer':
         r = _deezer_public(core, f'/track/isrc:{isrc}', f'ISRC {isrc}') or {}
         a = r.get('artist') or {}
@@ -1242,7 +1339,7 @@ def _apple_isrc_fetch(core, isrcs):
 
 
 def apple_source(core, link, active):
-    """('track'|'album', id) when abq can read this Apple Music link itself, else None
+    """('track'|'album'|'artist', id) when abq can read this Apple Music link itself, else None
     (other host or link type, Apple disabled, module missing or wrapper down): the
     caller then translates the link with MusicLink as before."""
     if 'music.apple.com' not in link or 'applemusic' not in active or not _apple_api(core):
@@ -1899,7 +1996,7 @@ def main():
     forced_isrcs = None
     os.chdir(SCRIPT_DIR)
     core = Core()
-    # Apple Music song/album links are read from Apple itself when its module works:
+    # Apple Music song/album/artist links are read from Apple itself when its module works:
     # MusicLink would swap in another service's edition (with its own track list).
     apple_src = apple_source(core, link, active)
     from utils import musiclink as _ml
@@ -1970,7 +2067,9 @@ def main():
             # ---- resolve + enumerate the other services ----
             for svc in active:
                 if svc == src_service or svc not in ENUMERATORS:
-                    continue  # probe-only services (applemusic) join after the union
+                    continue
+                if svc == 'applemusic' and not _apple_api(core):
+                    continue  # wrapper down: already reported once, carry on without Apple
                 log(f'\nResolving artist on {svc}...')
                 aid, method = resolve_artist(core, svc, sample_isrcs, artist_name)
                 if not aid:
@@ -1995,16 +2094,19 @@ def main():
                 for isrc, cand in mp.items():
                     union.setdefault(isrc, {})[svc] = cand
             log(f'\nUnion: {len(union)} unique recordings across {", ".join(per_service)}')
-            if 'applemusic' in active and union:
-                log(f'Checking Apple Music for the {len(union)} recording(s) by ISRC...')
-                _apple_isrc_fetch(core, union.keys())
+            # Recordings the Apple discography did not list (other artist ids, other
+            # releases) may still be on Apple: look those up by ISRC.
+            rest = [i for i in union if 'applemusic' not in union[i]]
+            if 'applemusic' in active and rest and _apple_api(core):
+                log(f'Checking Apple Music for {len(rest)} more recording(s) by ISRC...')
+                _apple_isrc_fetch(core, rest)
                 hits = 0
-                for isrc in union:
+                for isrc in rest:
                     cand = _APPLE_ISRC_CACHE.get(isrc)
                     if cand:
                         union[isrc]['applemusic'] = cand
                         hits += 1
-                log(f'  applemusic: {hits} recording(s) with lossless ALAC')
+                log(f'  applemusic: {hits} more recording(s) with lossless ALAC')
         else:
             # ---- track / album / playlist: read the source ISRCs, then look each
             # recording up on every service and keep the best FLAC ----

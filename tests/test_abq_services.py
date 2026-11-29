@@ -77,6 +77,35 @@ def test_apple_album_source_seeds_exact_songs(apple):
     assert abq.probe_isrc(core, 'applemusic', 'B2') is None
 
 
+def _song(sid, isrc, artist_ids, q, playable=True):
+    attrs = {'isrc': isrc, 'name': f't{sid}'}
+    if playable:
+        attrs['playParams'] = {'id': str(sid)}
+    return {'id': sid, 'type': 'songs', 'attributes': attrs, 'q': q,
+            'relationships': {'artists': {'data': [{'id': a, 'attributes': {'name': f'n{a}'}}
+                                                   for a in artist_ids]}}}
+
+
+def test_apple_artist_enumeration_keeps_own_lossless_playable_songs():
+    api = _FakeApple()
+    api.artist_albums = lambda aid: [{'id': 'A'}, {'id': 'B'}]
+    api.album_songs = lambda alb: {
+        'A': [_song(1, 'i1', ['77'], (16, 44.1)), _song(2, 'i1', ['77'], (24, 96.0)),
+              _song(3, 'i3', ['77'], None),                    # lossy only
+              _song(4, 'i4', ['77'], (24, 48.0), playable=False)],
+        'B': [_song(5, 'i5', ['99'], (24, 48.0)),              # another artist's song
+              _song(6, 'i6', ['99', '77'], (16, 44.1))]}[alb]  # feat. the artist
+    out = abq.enumerate_applemusic(api, '77', False, artist_name='Kudai')
+    assert out == {'I1': ('2', 24, 96.0), 'I6': ('6', 16, 44.1)}
+    assert abq._LAST_ALBUM_IDS[('applemusic', '77')] == ['A', 'B']
+
+
+def test_apple_artist_is_resolved_by_isrc(apple):
+    core = apple(_FakeApple({'X1': [_song(1, 'X1', ['92439689'], None)]}))
+    assert abq._artist_id_by_isrc(core, 'applemusic', 'x1') == '92439689'
+    assert abq._artist_id_by_isrc(core, 'applemusic', 'NOPE') is None
+
+
 def test_apple_unavailable_is_skipped_once(apple, capsys):
     core = apple(_FakeApple(fail=True))
     assert abq.probe_isrc(core, 'applemusic', 'X') is None

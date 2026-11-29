@@ -139,17 +139,19 @@ skip). Positive matches are re-verified against the real file on disk.
   allows it; otherwise those services deliver 16-bit and the tool downloads that.
 - Deezer FLAC is always 16-bit/44.1 kHz; Qobuz and Tidal can be hi-res.
 - **Apple Music (optional, `applemusic`)**: needs the separate `modules/applemusic`
-  module, gamdl and a local Wrapper-v2 with a signed-in account. Apple is
-  *probe-only*: it never enumerates a discography; every recording of the union (or
-  of the album/playlist/track) is looked up on Apple by ISRC and its real ALAC
-  quality is read from the stream list. It is last in the default `prefer_order`, so
+  module, gamdl and a local Wrapper-v2 with a signed-in account. For an **artist**
+  link Apple's discography is enumerated like the others (the same artist is found
+  by ISRC), so releases only Apple has join the union; the recordings it did not list
+  are then looked up on Apple by ISRC. For an album/playlist/track every recording is
+  looked up on Apple by ISRC. The real ALAC quality is always read from the stream
+  list, and only lossless songs count. It is last in the default `prefer_order`, so
   it only wins when its quality is **strictly higher** or nobody else has the
   recording. The ALAC is converted losslessly to FLAC. If the wrapper is down, abq
   says so once and carries on without Apple. Switch it off with
   `"disabled_services": ["applemusic"]`.
-  An Apple Music **song or album link** is read from Apple itself (its exact track
-  list and songs, even the ones Apple's ISRC search misses); other Apple links, or
-  any Apple link while Apple is unavailable, still go through MusicLink.
+  An Apple Music **song, album or artist link** is read from Apple itself (its exact
+  track list and songs, even the ones Apple's ISRC search misses); other Apple links
+  (playlists), or any Apple link while Apple is unavailable, still go through MusicLink.
 - For an **artist** link, only tracks the artist **actually performs** are kept:
   other artists' tracks that ride along on compilations / Various-Artists albums
   listed under the artist are skipped (override with `--all-album-tracks`). A
@@ -299,17 +301,20 @@ Los positivos se re-verifican contra el archivo real en disco.
   lo permita; si no, esos servicios entregan 16-bit y eso se descarga.
 - El FLAC de Deezer es siempre 16-bit/44.1 kHz; Qobuz y Tidal pueden ser hi-res.
 - **Apple Music (opcional, `applemusic`)**: necesita el módulo aparte
-  `modules/applemusic`, gamdl y un Wrapper-v2 local con una cuenta iniciada. Apple
-  *solo se sondea*: nunca enumera discografías; cada grabación de la unión (o del
-  álbum/playlist/track) se busca en Apple por ISRC y su calidad ALAC real se lee de
-  la lista de streams. Va última en el `prefer_order` por defecto, así que solo gana
+  `modules/applemusic`, gamdl y un Wrapper-v2 local con una cuenta iniciada. En un
+  enlace de **artista** la discografía de Apple se recorre como las demás (el mismo
+  artista se encuentra por ISRC), así que entran los lanzamientos que solo tiene
+  Apple; las grabaciones que no listó se buscan después en Apple por ISRC. En un
+  álbum/playlist/track cada grabación se busca en Apple por ISRC. La calidad ALAC
+  real siempre se lee de la lista de streams y solo cuentan las canciones sin
+  pérdida. Va última en el `prefer_order` por defecto, así que solo gana
   si su calidad es **estrictamente mayor** o nadie más tiene la grabación. El ALAC se
   convierte a FLAC sin pérdida. Si el wrapper está caído, abq lo avisa una vez y
   sigue sin Apple. Se apaga con `"disabled_services": ["applemusic"]`.
-  Un enlace de **canción o álbum de Apple Music** se lee del propio Apple (su lista
-  exacta de temas y canciones, incluso las que la búsqueda por ISRC de Apple no
-  encuentra); los demás enlaces de Apple, o cualquiera si Apple no está disponible,
-  siguen pasando por MusicLink.
+  Un enlace de **canción, álbum o artista de Apple Music** se lee del propio Apple
+  (su lista exacta de temas y canciones, incluso las que la búsqueda por ISRC de
+  Apple no encuentra); los demás enlaces de Apple (playlists), o cualquiera si Apple
+  no está disponible, siguen pasando por MusicLink.
 - En un enlace de **artista**, solo se conservan los temas que el artista
   **realmente interpreta**: los temas de otros artistas que vienen en recopilatorios
   / álbumes Various Artists listados bajo el artista se saltan (se puede forzar con
