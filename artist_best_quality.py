@@ -1334,8 +1334,12 @@ def _apple_isrc_fetch(core, isrcs):
     for (isrc, s), q in zip(jobs, quals):
         if q and (isrc not in best or q > best[isrc][1:]):
             best[isrc] = (str(s['id']), q[0], q[1])
+    failed = getattr(api, 'isrc_failed', None) or set()
+    if failed:
+        log(f'  ⚠️ applemusic: ISRC lookup failed for {len(failed)} ISRC(s) after retries -> skipped')
     for isrc in todo:
-        _APPLE_ISRC_CACHE[isrc] = best.get(isrc)
+        if isrc not in failed:  # a failed lookup is not "absent": leave it uncached
+            _APPLE_ISRC_CACHE[isrc] = best.get(isrc)
 
 
 def apple_source(core, link, active):
