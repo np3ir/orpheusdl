@@ -296,3 +296,25 @@ def test_same_name_credit_is_kept(monkeypatch):
     union = {'X': {'qobuz': ('1', 16, 44.1)}}
     abq._drop_foreign_credits(union, set(), 'ABC')
     assert 'X' in union
+
+
+def test_guest_named_in_the_title_counts_as_credited(monkeypatch):
+    # Maria Jose case: Apple credits only the lead artist and names the guest in the
+    # title: 'Aqui (feat. Maria Jose)' by Beto Cuevas.
+    names = ['Beto Cuevas'] + abq._title_feats('Aquí (feat. María José)')
+    monkeypatch.setattr(abq, '_CAND_NAMES', {('applemusic', 'MXF151900278'): names})
+    union = {'MXF151900278': {'applemusic': ('1', 24, 48.0)}}
+    abq._drop_foreign_credits(union, set(), 'María José')
+    assert 'MXF151900278' in union
+    assert abq._title_feats('Saber si estoy a tiempo [con Ana & Luis]') == ['Ana & Luis']
+
+
+@pytest.mark.parametrize('titles, guests', [
+    (('Aquí (feat. María José)',), ['María José']),
+    (('Aquí', 'Aquí (feat. María José) - Single'), ['María José']),   # only in the album title
+    (('Aquí feat. María José',), ['María José']),                     # no brackets
+    (('Aquí ft. María José - Single',), ['María José']),
+    (('Bailando con lobos',), []),                                    # bare "con" is title text
+])
+def test_title_feats_reads_song_and_album_titles(titles, guests):
+    assert abq._title_feats(*titles) == guests

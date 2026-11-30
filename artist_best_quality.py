@@ -434,6 +434,23 @@ _CAND_NAMES = {}
 _CREDIT_SPLIT = re.compile(r'\s*(?:,|&|\+|/|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bx\b|\by\b|\band\b)\s*', re.I)
 
 
+_TITLE_FEAT = re.compile(r'[(\[]\s*(?:feat\.?|ft\.?|featuring|with|con)\s+([^)\]]+)[)\]]', re.I)
+# Unbracketed form ('Aqui feat. Maria Jose', 'Aqui ft. X - Single'); only the explicit
+# feat words here, since a bare 'with' / 'con' is ordinary title text.
+_TITLE_FEAT_BARE = re.compile(r'\b(?:feat\.?|ft\.?|featuring)\s+([^()\[\]]+?)(?=\s+-\s+|\s*[(\[]|$)', re.I)
+
+
+def _title_feats(*titles):
+    # Guests named in a track or album/single title, e.g. 'Aqui (feat. Maria Jose)'
+    # -> ['Maria Jose']. Apple and others often credit only the lead artist and put
+    # the guests there instead.
+    out = []
+    for t in titles:
+        out += _TITLE_FEAT.findall(t or '')
+        out += _TITLE_FEAT_BARE.findall(_TITLE_FEAT.sub(' ', t or ''))
+    return [x.strip() for x in out if x.strip()]
+
+
 def _credited_to(target_norm, names):
     # True when one of the credited names (or a part of a joint credit such as
     # "RUGGERO, Oscu & Migrantes") is the target artist.
@@ -1444,7 +1461,8 @@ def _apple_isrc_fetch(core, isrcs):
             best[isrc] = (str(s['id']), q[0], q[1])
             at = s.get('attributes') or {}
             _CAND_NAMES[('applemusic', isrc)] = [at.get('artistName') or ''] + [
-                (a.get('attributes') or {}).get('name') or '' for a in _apple_rel_artists(s)]
+                (a.get('attributes') or {}).get('name') or '' for a in _apple_rel_artists(s)
+            ] + _title_feats(at.get('name'), at.get('albumName'))
     failed = getattr(api, 'isrc_failed', None) or set()
     if failed:
         log(f'  ⚠️ applemusic: ISRC lookup failed for {len(failed)} ISRC(s) after retries -> skipped')
@@ -1519,7 +1537,8 @@ def probe_isrc(core, service, isrc):
         # edition with a different ISRC instead.
         if r.get('id') and r.get('readable') is not False:
             _CAND_NAMES[('deezer', up)] = [(r.get('artist') or {}).get('name') or ''] + [
-                c.get('name') or '' for c in r.get('contributors') or []]
+                c.get('name') or '' for c in r.get('contributors') or []] + _title_feats(
+                r.get('title'), (r.get('album') or {}).get('title'))
             return (str(r['id']), 16, 44.1)  # Deezer FLAC = 16/44.1
         return None
     if service == 'qobuz':
@@ -1534,7 +1553,8 @@ def probe_isrc(core, service, isrc):
             sr = tr.get('maximum_sampling_rate') or alb.get('maximum_sampling_rate') or 44.1
             if tr.get('id') is not None:
                 _CAND_NAMES[('qobuz', up)] = [(tr.get('performer') or {}).get('name') or '',
-                                              (alb.get('artist') or {}).get('name') or '']
+                                              (alb.get('artist') or {}).get('name') or ''
+                                              ] + _title_feats(tr.get('title'), tr.get('version'), alb.get('title'))
                 return (str(tr['id']), int(bd), float(sr))
         return None
     return None
