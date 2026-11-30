@@ -622,11 +622,22 @@ def _show_cli_spotify_warning(use_ansi_colors=True):
     print("\r" + " " * 30 + "\r", end="", flush=True)
 
 
-def orpheus_core_download(orpheus_session: Orpheus, media_to_download, third_party_modules, separate_download_module, output_path, use_ansi_colors=True):
+def orpheus_core_download(orpheus_session: Orpheus, media_to_download, third_party_modules, separate_download_module, output_path, use_ansi_colors=True, on_album_done=None):
     run_start = time.perf_counter()
     # Get global settings merged with defaults to ensure all required keys exist
     global_settings = orpheus_session.get_merged_global_settings()
     downloader = Downloader(global_settings, orpheus_session.module_controls, oprinter, output_path, third_party_modules, use_ansi_colors)
+    if on_album_done:
+        # Called after every album (also each album of an artist download), e.g. to
+        # deliver a staged album to the library while the next one downloads.
+        _download_album = downloader.download_album
+
+        def _album_then_hook(*a, **k):
+            try:
+                return _download_album(*a, **k)
+            finally:
+                on_album_done()
+        downloader.download_album = _album_then_hook
     downloader.full_settings = orpheus_session.settings  # Add access to full settings including modules
     # Per-process temp dir so multiple OrpheusDL windows running at once don't share
     # or delete each other's temp files (was a fixed 'temp' -> WinError 32 on cleanup).

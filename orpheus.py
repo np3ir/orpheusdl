@@ -481,9 +481,14 @@ def main():
                 beatport_quality_override = True
                 print(f' Beatport: Automatically switching from "{original_quality}" to "lossless" quality')
 
+            stage = _start_stage(orpheus.settings, path)
             try:
-                orpheus_core_download(orpheus, media_to_download, tpm, sdm, path)
+                orpheus_core_download(orpheus, media_to_download, tpm, sdm,
+                                      stage.run_dir if stage else path,
+                                      on_album_done=(lambda: _deliver_stage(stage)) if stage else None)
             finally:
+                if stage:
+                    _finish_stage(stage)
                 # Restore original quality setting if we overrode it
                 if beatport_quality_override and original_quality:
                     orpheus.settings['global']['general']['download_quality'] = original_quality
@@ -495,6 +500,51 @@ def main():
                     _run_isrc_fallback(path)
                 except Exception as _isrc_e:
                     print(f'ISRC fallback skipped: {_isrc_e}')
+
+
+def _start_stage(settings, path):
+    """Same staging as abq (utils/stage_publish.py): when the library is on a network
+    drive, download and tag in a local folder, then deliver each finished album to the
+    library verified (size + SHA-256) and never overwriting. None = write straight to path."""
+    from utils import stage_publish as sp
+    here = os.path.dirname(os.path.abspath(__file__))
+    # abq runs orpheus.py itself and already stages (or was told not to): leave it alone.
+    stage_dir = sp.resolve_stage_dir(settings, path, no_stage=bool(os.environ.get('ORPHEUS_NO_STAGE')),
+                                     project_dir=here)
+    if not stage_dir:
+        return None
+    config_dir = os.path.join(here, 'config')
+    try:
+        sp.recover_leftovers(stage_dir, path, config_dir, print)
+        stage = sp.Stage(stage_dir, path, config_dir, print)
+    except Exception as e:
+        print(f'  [stage] could not start staging ({e}); downloading straight into {path}')
+        return None
+    # File names are sized for, and duplicates checked against, the real library.
+    os.environ['ORPHEUS_DEDUP_ROOT'] = path
+    print(f'  [stage] downloads are prepared in {stage.run_dir} and delivered to {path} '
+          f'after each album (verified, never overwriting)')
+    return stage
+
+
+def _deliver_stage(stage):
+    try:
+        stage.publish()
+    except Exception as e:
+        print(f'  [stage] delivery failed ({e}); files stay in staging and are retried')
+
+
+def _finish_stage(stage):
+    try:
+        st = stage.finish()
+        print(f'  [stage] delivered {st["moved"]} file(s)'
+              f'{", " + str(st["reused"]) + " already identical in the library" if st["reused"] else ""}'
+              f'{", " + str(st["skipped"]) + " dropped (recording already in the library)" if st["skipped"] else ""}'
+              f'{", " + str(len(st["failed"])) + " kept in staging for retry" if st["failed"] else ""}')
+    except Exception as e:
+        print(f'  [stage] final delivery failed ({e}); files stay in staging and are retried next run')
+    finally:
+        os.environ.pop('ORPHEUS_DEDUP_ROOT', None)
 
 
 def _spotify_isrc_only(orpheus, media_list, path):

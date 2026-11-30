@@ -1912,6 +1912,7 @@ def run_orpheus(urls, dlq, out_path, dedup_root=None):
     # (accents, full-width chars) match our decode and don't turn into U+FFFD.
     env = dict(os.environ)
     env['PYTHONIOENCODING'] = 'utf-8'
+    env['ORPHEUS_NO_STAGE'] = '1'   # abq decides staging itself (see main / --no-stage)
     if dedup_root:      # staging: keep the duplicate check pointed at the real library
         env['ORPHEUS_DEDUP_ROOT'] = dedup_root
     p = subprocess.Popen(cmd, cwd=SCRIPT_DIR, stdin=subprocess.DEVNULL,
