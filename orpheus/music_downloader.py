@@ -534,6 +534,30 @@ class Downloader:
             return self.path
         return os.path.join(self.path, folder)
 
+    def _artist_container_path(self, artist_name) -> str:
+        """Folder holding one artist's albums in artist (discography) downloads.
+
+        It is the album format's folders up to {album_artist}, e.g.
+        "{artist_initials}/{album_artist}" -> "Z:/M/Music Room 29/", so an artist
+        download files its albums where a single album download (and abq) does.
+        Without such a prefix it stays the plain "<base>/<artist>/"."""
+        base = self._platform_base_path()
+        name = sanitise_name(str(artist_name or ''))
+        fmt = (self.global_settings.get('formatting') or {}).get('album_format') or ''
+        parts = re.split(r'[/\\]', fmt)[:-1]
+        cut = next((i for i, p in enumerate(parts) if '{album_artist}' in p or '{artist}' in p), None)
+        if cut is None:
+            return os.path.join(base, name) + '/'
+        initials = self._get_artist_initials_from_name(
+            AlbumInfo(name='', artist=str(artist_name or ''), tracks=[], release_year=0))
+        tags = {'artist_initials': initials, 'album_artist': name, 'artist': name,
+                'platform': self._platform_folder_name()}
+        try:
+            rel = [sanitise_name(p.format(**tags)) for p in parts[:cut + 1]]
+        except (KeyError, IndexError, ValueError):
+            return os.path.join(base, name) + '/'
+        return os.path.join(base, *rel) + '/'
+
     def _prepare_track_download_path(self, track_location: str) -> None:
         """Remove an existing track file so a fresh download can overwrite it."""
         if self._skip_existing_files_enabled():
@@ -3903,8 +3927,7 @@ class Downloader:
             discography_artist_folder = os.path.basename(path.rstrip('/\\'))
             album_artist_folder = sanitise_name(str(album_info.artist))
             if album_artist_folder.lower() != discography_artist_folder.lower():
-                new_base = os.path.dirname(path.rstrip('/\\'))
-                redirected = os.path.join(new_base, album_artist_folder) + '/'
+                redirected = self._artist_container_path(album_info.artist)
                 if os.path.normpath(redirected.rstrip('/\\')) != os.path.normpath(path.rstrip('/\\')):
                     path = redirected
                     os.makedirs(path, exist_ok=True)
@@ -4337,7 +4360,7 @@ class Downloader:
         # Display selected quality (global + per-request overrides)
         pretty_quality = self._get_display_quality(extra_kwargs)
         self.print(f'Quality: {pretty_quality}')
-        artist_path = os.path.join(self._platform_base_path(), sanitise_name(artist_name)) + '/'
+        artist_path = self._artist_container_path(artist_name)
         
         # Create the artist directory if it doesn't exist
         os.makedirs(artist_path, exist_ok=True)
