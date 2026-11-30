@@ -41,3 +41,17 @@ def test_artist_folder_without_artist_in_album_format_is_plain():
 def test_artist_folder_plain_album_artist_format():
     dl = _dl('{album_artist}/{name}')
     assert _norm(dl._artist_container_path('Heart')) == _norm('Z:/Heart')
+
+
+@pytest.mark.parametrize('flac_only, expected', [(True, 'FLAC'), (False, 'AAC')])
+def test_apple_album_without_lossless_badge_label(monkeypatch, flac_only, expected):
+    """Apple albums whose catalog row has no lossless badge: with FLAC only the files
+    are FLAC (ALAC -> FLAC), so the folder label must not say AAC (Karina "Renacer")."""
+    import orpheus.music_downloader as md
+    from utils.models import AlbumInfo
+    monkeypatch.setattr(md, 'flac_only', lambda: flac_only)
+    dl = _dl('{artist_initials}/{album_artist}/({release_year}) {name}')
+    dl.service_name = 'applemusic'
+    dl.global_settings['general']['download_quality'] = 'lossless'
+    album = AlbumInfo(name='Renacer', artist='Karina', tracks=[], release_year=1996, quality='')
+    assert dl._resolve_album_quality_source(album) == expected

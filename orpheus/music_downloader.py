@@ -3331,8 +3331,11 @@ class Downloader:
 
         # Apple Music has no stereo lossless master for Atmos-only or lossy-only
         # catalog rows, so requesting lossless/hifi actually falls back to AAC.
+        # With FLAC only, a non-FLAC track is never saved (Apple ALAC becomes FLAC),
+        # so a missing catalog badge must not label the folder AAC.
         apple_lossy_only = False
-        if album_info and str(getattr(self, 'service_name', '') or '').lower() in ('applemusic', 'apple music'):
+        if (album_info and not flac_only()
+                and str(getattr(self, 'service_name', '') or '').lower() in ('applemusic', 'apple music')):
             album_q = str(getattr(album_info, 'quality', '') or '').strip()
             apple_lossy_only = self._is_atmos_album(album_info) or not album_q
 
