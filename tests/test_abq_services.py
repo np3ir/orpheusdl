@@ -318,3 +318,20 @@ def test_guest_named_in_the_title_counts_as_credited(monkeypatch):
 ])
 def test_title_feats_reads_song_and_album_titles(titles, guests):
     assert abq._title_feats(*titles) == guests
+
+
+def test_one_service_naming_the_artist_is_enough(monkeypatch):
+    # Fat Joe case: Apple and Deezer credit only '#Bo', but another service titles it
+    # 'Testarossa (feat. #Bo & Fat Joe)'.
+    monkeypatch.setattr(abq, '_CAND_NAMES', {('applemusic', 'T1'): ['#Bo'], ('deezer', 'T1'): ['#Bo']})
+    monkeypatch.setitem(abq._TITLES, 'T1', 'Testarossa (feat. #Bo & Fat Joe)')
+    union = {'T1': {'applemusic': ('1', 24, 48.0), 'deezer': ('2', 16, 44.1)}}
+    abq._drop_foreign_credits(union, set(), 'Fat Joe')
+    assert 'T1' in union
+
+
+def test_qobuz_performers_list_is_read():
+    text = ('Esto es ¡FA!, MainArtist, AssociatedPerformer, Producer - Mex Urtizberea, MainArtist - '
+            'Soledad, MainArtist, AssociatedPerformer - Juan Perez, Composer')
+    names = abq._qobuz_performers(text)
+    assert 'Soledad' in names and 'Juan Perez' not in names   # composers are not performers

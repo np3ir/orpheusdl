@@ -451,6 +451,18 @@ def _title_feats(*titles):
     return [x.strip() for x in out if x.strip()]
 
 
+def _qobuz_performers(text):
+    # Artist names from Qobuz's 'performers' text ("Esto es FA, MainArtist - Soledad,
+    # MainArtist, AssociatedPerformer - ..."), keeping the performing roles only.
+    out = []
+    for part in (text or '').split(' - '):
+        bits = [b.strip() for b in part.split(',')]
+        if len(bits) > 1 and any(r in ('MainArtist', 'FeaturedArtist', 'AssociatedPerformer', 'Performer')
+                                 for r in bits[1:]):
+            out.append(bits[0])
+    return out
+
+
 def _credited_to(target_norm, names):
     # True when one of the credited names (or a part of a joint credit such as
     # "RUGGERO, Oscu & Migrantes") is the target artist.
@@ -1244,9 +1256,11 @@ def _keep_best(mapping, isrc, cand):
 # --------------------------------------------------------------------------- #
 def _drop_foreign_credits(union, src_set, artist_name):
     # Recordings the source discography does not have joined the union from another
-    # service. If any service that offers one credits it to a DIFFERENTLY named artist
-    # (Deezer files Ayceey Saints' songs under "Angel", Apple credits Ayceey Saints),
-    # it is not this artist's: drop it. Same-name artists cannot be told apart.
+    # service. When the services that name its artists credit it only to DIFFERENTLY
+    # named ones (Deezer files Ayceey Saints' songs under "Angel", Apple credits Ayceey
+    # Saints), it is not this artist's: drop it. One service naming the artist (credit
+    # or a title such as 'Testarossa (feat. #Bo & Fat Joe)') is enough to keep it.
+    # Same-name artists cannot be told apart.
     target = _norm(artist_name)
     if not target:
         return
@@ -1254,12 +1268,14 @@ def _drop_foreign_credits(union, src_set, artist_name):
     for isrc in list(union):
         if isrc in src_set:
             continue
-        for svc in union[isrc]:
-            names = [n for n in _CAND_NAMES.get((svc, isrc)) or [] if n]
-            if names and not _credited_to(target, names):
-                foreign.append((isrc, svc, names[0]))
-                del union[isrc]
-                break
+        known = [(svc, [n for n in _CAND_NAMES.get((svc, isrc)) or [] if n]) for svc in union[isrc]]
+        known = [(svc, names) for svc, names in known if names]
+        if not known or any(_credited_to(target, names) for _svc, names in known):
+            continue
+        if _credited_to(target, _title_feats(_TITLES.get(isrc))):
+            continue
+        foreign.append((isrc, known[0][0], known[0][1][0]))
+        del union[isrc]
     if foreign:
         sample = '; '.join(sorted({n for _i, _s, n in foreign})[:8])
         log(f'  skipped {len(foreign)} recording(s) another service credits to a different '
@@ -1561,7 +1577,8 @@ def probe_isrc(core, service, isrc):
             if tr.get('id') is not None:
                 _CAND_NAMES[('qobuz', up)] = [(tr.get('performer') or {}).get('name') or '',
                                               (alb.get('artist') or {}).get('name') or ''
-                                              ] + _title_feats(tr.get('title'), tr.get('version'), alb.get('title'))
+                                              ] + _qobuz_performers(tr.get('performers')) + _title_feats(
+                                                  tr.get('title'), tr.get('version'), alb.get('title'))
                 return (str(tr['id']), int(bd), float(sr))
         return None
     return None
