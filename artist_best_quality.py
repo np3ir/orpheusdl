@@ -81,7 +81,7 @@ TARGET_ALIASES = {
 # still guards every non-ISRC resolution.
 ISRC_RESOLVE_SERVICES = ('qobuz', 'tidal', 'deezer', 'applemusic')
 # Below this share of a profile found in the source, a much bigger profile is
-# treated as several same-name artists merged together (see _trim_mixed_profile).
+# reported as possibly mixing several same-name artists (see _warn_mixed_profile).
 MIXED_PROFILE_SHARE = 0.25
 
 
@@ -1226,20 +1226,17 @@ def _adopt_orphans(core, union, active):
     log(f'  {found} of them found elsewhere')
 
 
-def _trim_mixed_profile(svc, src_set, mp, artist_name):
-    """Some services file every artist sharing a common name ('Angel') under one
-    profile. When only a small part of that profile is in the source discography and
-    the rest is bigger than the whole source, it is not the same artist's catalogue:
-    keep just the shared recordings (as alternative sources), add nothing else."""
+def _warn_mixed_profile(svc, src_set, mp, artist_name):
+    """Some services file every artist sharing a common name ('Angel', 'ABC') under
+    one profile. Nothing reliable tells the real artist's exclusive releases from the
+    others' (even the source profile can be mixed), so everything is kept on purpose:
+    losing real albums is worse than a few foreign ones. Only a warning is logged."""
     if not src_set or not mp:
-        return mp
+        return
     shared = src_set & set(mp)
     if len(shared) < MIXED_PROFILE_SHARE * len(mp) and len(mp) - len(shared) > len(src_set):
         log(f'  ⚠️ {svc}: only {len(shared)} of its {len(mp)} recordings are in the source -> '
-            f'looks like several artists named "{artist_name}" in one profile; '
-            f'using only the {len(shared)} shared one(s)')
-        return {i: mp[i] for i in shared}
-    return mp
+            f'may mix several artists named "{artist_name}" (keeping all)')
 
 
 def resolve_artist(core, service, sample_isrcs, artist_name):
@@ -2167,7 +2164,7 @@ def main():
                             f'"{artist_name}"; discarding {len(mp)} tracks.')
                         continue
                     log(f'  {svc}: {overlap} shared ISRC(s) with source (name match verified)')
-                mp = _trim_mixed_profile(svc, src_set, mp, artist_name)
+                _warn_mixed_profile(svc, src_set, mp, artist_name)
                 per_service[svc] = mp
                 log(f'  {svc}: {len(mp)} recordings with ISRC')
 

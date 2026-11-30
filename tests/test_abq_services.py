@@ -253,13 +253,16 @@ def test_deezer_enumeration_drops_tracks_without_flac(monkeypatch):
     assert set(out) == {'FLAC1'}
 
 
-def test_mixed_same_name_profile_keeps_only_shared_recordings():
+def test_mixed_same_name_profile_is_kept_whole_but_reported(capsys):
+    # ABC case: the mixed profile also holds real albums the source lacks, so
+    # nothing is dropped; the user only gets a warning.
     src = {f'S{i}' for i in range(10)}
     mixed = {i: ('1', 16, 44.1) for i in list(src)[:2] + [f'X{i}' for i in range(40)]}
-    assert set(abq._trim_mixed_profile('deezer', src, mixed, 'Angel')) == set(list(src)[:2])
-    # a normal profile with a few extra releases is left alone
+    abq._warn_mixed_profile('qobuz', src, mixed, 'ABC')
+    assert 'keeping all' in capsys.readouterr().out
     normal = {i: ('1', 16, 44.1) for i in list(src) + ['X1', 'X2', 'X3']}
-    assert abq._trim_mixed_profile('deezer', src, normal, 'Angel') == normal
+    abq._warn_mixed_profile('qobuz', src, normal, 'ABC')
+    assert capsys.readouterr().out == ''
 
 
 def test_deezer_probe_skips_unplayable_tracks(monkeypatch):
