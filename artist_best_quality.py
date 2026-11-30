@@ -428,6 +428,21 @@ _TITLES = {}      # isrc -> track title, captured during enumeration for the pen
 # Recordings a service lists for the artist but cannot serve (pulled from TIDAL): it is
 # not offered as their source, but they are still looked up on the other services.
 _ORPHAN_ISRCS = set()
+# (service, ISRC) -> artist names that service credits for the candidate it offered
+# by ISRC lookup; used to reject recordings credited to a differently named artist.
+_CAND_NAMES = {}
+_CREDIT_SPLIT = re.compile(r'\s*(?:,|&|\+|/|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bx\b|\by\b|\band\b)\s*', re.I)
+
+
+def _credited_to(target_norm, names):
+    # True when one of the credited names (or a part of a joint credit such as
+    # "RUGGERO, Oscu & Migrantes") is the target artist.
+    for n in names or []:
+        if _name_matches(target_norm, _norm(n)):
+            return True
+        if any(_name_matches(target_norm, _norm(part)) for part in _CREDIT_SPLIT.split(n or '') if part):
+            return True
+    return False
 
 
 def _fmt_avail(v):
@@ -1205,6 +1220,30 @@ def _keep_best(mapping, isrc, cand):
 # --------------------------------------------------------------------------- #
 # Equivalent-artist resolution on the other services (by ISRC, name fallback)
 # --------------------------------------------------------------------------- #
+def _drop_foreign_credits(union, src_set, artist_name):
+    # Recordings the source discography does not have joined the union from another
+    # service. If any service that offers one credits it to a DIFFERENTLY named artist
+    # (Deezer files Ayceey Saints' songs under "Angel", Apple credits Ayceey Saints),
+    # it is not this artist's: drop it. Same-name artists cannot be told apart.
+    target = _norm(artist_name)
+    if not target:
+        return
+    foreign = []
+    for isrc in list(union):
+        if isrc in src_set:
+            continue
+        for svc in union[isrc]:
+            names = [n for n in _CAND_NAMES.get((svc, isrc)) or [] if n]
+            if names and not _credited_to(target, names):
+                foreign.append((isrc, svc, names[0]))
+                del union[isrc]
+                break
+    if foreign:
+        sample = '; '.join(sorted({n for _i, _s, n in foreign})[:8])
+        log(f'  skipped {len(foreign)} recording(s) another service credits to a different '
+            f'artist than "{artist_name}" ({sample})')
+
+
 def _adopt_orphans(core, union, active):
     """Look up on the other services the recordings a service listed but cannot
     serve (_ORPHAN_ISRCS), and add the ones found to the union."""
@@ -1403,6 +1442,9 @@ def _apple_isrc_fetch(core, isrcs):
     for (isrc, s), q in zip(jobs, quals):
         if q and (isrc not in best or q > best[isrc][1:]):
             best[isrc] = (str(s['id']), q[0], q[1])
+            at = s.get('attributes') or {}
+            _CAND_NAMES[('applemusic', isrc)] = [at.get('artistName') or ''] + [
+                (a.get('attributes') or {}).get('name') or '' for a in _apple_rel_artists(s)]
     failed = getattr(api, 'isrc_failed', None) or set()
     if failed:
         log(f'  ⚠️ applemusic: ISRC lookup failed for {len(failed)} ISRC(s) after retries -> skipped')
@@ -1476,6 +1518,8 @@ def probe_isrc(core, service, isrc):
         # would fail with "Track not available", or Deezer would hand over another
         # edition with a different ISRC instead.
         if r.get('id') and r.get('readable') is not False:
+            _CAND_NAMES[('deezer', up)] = [(r.get('artist') or {}).get('name') or ''] + [
+                c.get('name') or '' for c in r.get('contributors') or []]
             return (str(r['id']), 16, 44.1)  # Deezer FLAC = 16/44.1
         return None
     if service == 'qobuz':
@@ -1489,6 +1533,8 @@ def probe_isrc(core, service, isrc):
             bd = tr.get('maximum_bit_depth') or alb.get('maximum_bit_depth') or 16
             sr = tr.get('maximum_sampling_rate') or alb.get('maximum_sampling_rate') or 44.1
             if tr.get('id') is not None:
+                _CAND_NAMES[('qobuz', up)] = [(tr.get('performer') or {}).get('name') or '',
+                                              (alb.get('artist') or {}).get('name') or '']
                 return (str(tr['id']), int(bd), float(sr))
         return None
     return None
@@ -2186,6 +2232,7 @@ def main():
                         union[isrc]['applemusic'] = cand
                         hits += 1
                 log(f'  applemusic: {hits} more recording(s) with lossless ALAC')
+            _drop_foreign_credits(union, src_set, artist_name)
         else:
             # ---- track / album / playlist: read the source ISRCs, then look each
             # recording up on every service and keep the best FLAC ----

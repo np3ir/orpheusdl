@@ -272,3 +272,27 @@ def test_deezer_probe_skips_unplayable_tracks(monkeypatch):
     monkeypatch.setattr(abq, '_deezer_public', lambda core, path, what: answers.get(path.split(':')[1]))
     assert abq.probe_isrc(None, 'deezer', 'OK1') == ('1', 16, 44.1)
     assert abq.probe_isrc(None, 'deezer', 'GONE') is None
+
+
+def test_recording_credited_to_a_different_name_is_dropped(monkeypatch):
+    # Angel case: Deezer files Ayceey Saints' album under "Angel"; Apple credits it
+    # to Ayceey Saints -> not this artist's. Joint credits that include the artist,
+    # and recordings of the source discography itself, are kept.
+    monkeypatch.setattr(abq, '_CAND_NAMES', {
+        ('applemusic', 'AYC1'): ['Ayceey Saints'],
+        ('applemusic', 'FEAT'): ['RUGGERO, Angel & Migrantes'],
+        ('applemusic', 'SRC1'): ['Somebody Else'],
+    })
+    union = {'AYC1': {'deezer': ('1', 16, 44.1), 'applemusic': ('2', 24, 48.0)},
+             'FEAT': {'applemusic': ('3', 24, 48.0)},
+             'SRC1': {'applemusic': ('4', 24, 48.0)},
+             'NONAME': {'deezer': ('5', 16, 44.1)}}
+    abq._drop_foreign_credits(union, {'SRC1'}, 'Angel')
+    assert set(union) == {'FEAT', 'SRC1', 'NONAME'}
+
+
+def test_same_name_credit_is_kept(monkeypatch):
+    monkeypatch.setattr(abq, '_CAND_NAMES', {('qobuz', 'X'): ['ABC', 'ABC']})
+    union = {'X': {'qobuz': ('1', 16, 44.1)}}
+    abq._drop_foreign_credits(union, set(), 'ABC')
+    assert 'X' in union
