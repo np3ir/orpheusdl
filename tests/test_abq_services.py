@@ -260,3 +260,12 @@ def test_mixed_same_name_profile_keeps_only_shared_recordings():
     # a normal profile with a few extra releases is left alone
     normal = {i: ('1', 16, 44.1) for i in list(src) + ['X1', 'X2', 'X3']}
     assert abq._trim_mixed_profile('deezer', src, normal, 'Angel') == normal
+
+
+def test_deezer_probe_skips_unplayable_tracks(monkeypatch):
+    # Heart case: Deezer's ISRC answer can be readable=False (pulled / not in this
+    # country); downloading it fails or Deezer swaps in another edition.
+    answers = {'OK1': {'id': 1, 'readable': True}, 'GONE': {'id': 2, 'readable': False}}
+    monkeypatch.setattr(abq, '_deezer_public', lambda core, path, what: answers.get(path.split(':')[1]))
+    assert abq.probe_isrc(None, 'deezer', 'OK1') == ('1', 16, 44.1)
+    assert abq.probe_isrc(None, 'deezer', 'GONE') is None

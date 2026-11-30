@@ -1475,7 +1475,10 @@ def probe_isrc(core, service, isrc):
         return None
     if service == 'deezer':
         r = _deezer_public(core, f'/track/isrc:{isrc}', f'ISRC {isrc}') or {}
-        if r.get('id'):
+        # readable False: not playable here (pulled / other country). The download
+        # would fail with "Track not available", or Deezer would hand over another
+        # edition with a different ISRC instead.
+        if r.get('id') and r.get('readable') is not False:
             return (str(r['id']), 16, 44.1)  # Deezer FLAC = 16/44.1
         return None
     if service == 'qobuz':
