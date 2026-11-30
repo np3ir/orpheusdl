@@ -178,3 +178,17 @@ def test_pulled_tidal_recordings_are_looked_up_elsewhere(monkeypatch):
     abq._adopt_orphans(None, union, ['tidal', 'deezer'])
     assert union['GONE2'] == {'deezer': ('9', 16, 44.1)}   # pulled from TIDAL, on Deezer
     assert 'tidal' not in union['GONE2']
+
+
+def test_guest_isrc_lookup_records_credited_names(guest, monkeypatch):
+    # When TIDAL is not the source, its ISRC answer's credits are checked too.
+    monkeypatch.setattr(abq, '_tidal_guest_auth', lambda: 'guest-token')
+    monkeypatch.setattr(abq, '_TIDAL_ISRC_CACHE', {})
+    monkeypatch.setattr(abq, '_CAND_NAMES', {})
+
+    def handler(path):
+        return {'data': [track('55', 'ZZ1', artist='9')],
+                'included': [{'id': '9', 'type': 'artists', 'attributes': {'name': 'Ayceey Saints'}}]}
+    guest(handler)
+    assert abq.probe_isrc(None, 'tidal', 'ZZ1') == ('55', 16, 44.1)
+    assert abq._CAND_NAMES[('tidal', 'ZZ1')][0] == 'Ayceey Saints'

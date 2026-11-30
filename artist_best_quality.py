@@ -688,6 +688,7 @@ def _tidal_guest_quality(media_tags):
 _TIDAL_MISS = object()   # guest lookup unavailable/failed -> caller uses the account session
 _TIDAL_ISRC_CACHE = {}   # ISRC -> (track_id, bit_depth, sample_rate, artist_id) | None (not on Tidal)
 _TIDAL_ISRC_BATCH = 20
+_TIDAL_TRACK_NAMES = {}  # track_id -> credited artist names (guest ISRC lookups)
 
 
 def _tidal_guest_isrc_query(isrcs):
@@ -702,6 +703,8 @@ def _tidal_guest_isrc_query(isrcs):
         j = _tidal_guest_get(path)
         if j is None:
             return None
+        names = {x.get('id'): (x.get('attributes') or {}).get('name')
+                 for x in j.get('included') or [] if x.get('type') == 'artists'}
         for t in j.get('data') or []:
             at = t.get('attributes') or {}
             isrc = (at.get('isrc') or '').strip().upper()
@@ -709,6 +712,8 @@ def _tidal_guest_isrc_query(isrcs):
                 continue
             bd, sr = _tidal_guest_quality(at.get('mediaTags'))
             arts = ((t.get('relationships') or {}).get('artists') or {}).get('data') or []
+            _TIDAL_TRACK_NAMES[str(t['id'])] = [names.get(a.get('id')) or '' for a in arts
+                                               ] + _title_feats(at.get('title'), at.get('version'))
             art_id = str(arts[0]['id']) if arts and arts[0].get('id') else None
             avail = at.get('availability')  # same rule as enumerate_tidal: no STREAM -> not usable
             out.setdefault(isrc, []).append((str(t['id']), bd, sr, art_id,
@@ -1521,6 +1526,8 @@ def probe_isrc(core, service, isrc):
     if service == 'tidal':
         hit = _tidal_guest_isrc(up)
         if hit is not _TIDAL_MISS:
+            if hit and hit[1] and _TIDAL_TRACK_NAMES.get(str(hit[0])):
+                _CAND_NAMES[('tidal', up)] = _TIDAL_TRACK_NAMES[str(hit[0])]
             return (hit[0], hit[1], hit[2]) if hit and hit[1] else None  # bd 0: lossy only / not streamable
         res = call_timeout(lambda: core.session('tidal').get_tracks_by_isrc(isrc),
                            15, default=None, label=f'tidal isrc {isrc}')
