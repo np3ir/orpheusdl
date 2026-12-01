@@ -3388,6 +3388,23 @@ class Downloader:
                     return str(entry['isrc']).strip().upper()
         return None
 
+    @staticmethod
+    def _read_file_tag(tags, keys):
+        """First non-empty value among `keys` in a mutagen tag object ('' if none)."""
+        for k in keys:
+            if k in tags:
+                v = tags[k]
+                v = v[0] if isinstance(v, (list, tuple)) and v else v
+                if hasattr(v, 'text'):
+                    t = v.text
+                    v = t[0] if isinstance(t, (list, tuple)) and t else t
+                if isinstance(v, bytes):
+                    v = v.decode('utf-8', 'ignore')
+                v = str(v).strip()
+                if v:
+                    return v
+        return ''
+
     def _folder_isrcs(self, folder):
         """Set of ISRCs read from the audio files already in a folder (local I/O)."""
         out = set()
@@ -3397,28 +3414,72 @@ class Downloader:
                 if os.path.splitext(name)[1].lower() not in self._AUDIO_EXTS:
                     continue
                 try:
-                    mf = mutagen.File(os.path.join(folder, name))
-                    tags = getattr(mf, 'tags', None)
-                    if not tags:
-                        continue
-                    for k in ('isrc', 'ISRC', 'TSRC', '----:com.apple.iTunes:ISRC'):
-                        if k in tags:
-                            v = tags[k]
-                            v = v[0] if isinstance(v, (list, tuple)) and v else v
-                            if hasattr(v, 'text'):
-                                t = v.text
-                                v = t[0] if isinstance(t, (list, tuple)) and t else t
-                            if isinstance(v, bytes):
-                                v = v.decode('utf-8', 'ignore')
-                            v = str(v).strip().upper()
-                            if v:
-                                out.add(v)
-                            break
+                    tags = getattr(mutagen.File(os.path.join(folder, name)), 'tags', None)
+                    v = self._read_file_tag(tags, ('isrc', 'ISRC', 'TSRC', '----:com.apple.iTunes:ISRC')) if tags else ''
+                    if v:
+                        out.add(v.upper())
                 except Exception:
                     continue
         except Exception:
             pass
         return out
+
+    _UPC_TAG_KEYS = ('upc', 'UPC', 'barcode', 'BARCODE', 'TXXX:BARCODE', 'TXXX:UPC',
+                     '----:com.apple.iTunes:BARCODE', '----:com.apple.iTunes:UPC')
+
+    @staticmethod
+    def _norm_upc(upc):
+        """Services write one barcode with a different number of leading zeros
+        (Qobuz 13 digits, TIDAL/Deezer/Apple 12 or 14): compare without them."""
+        return str(upc or '').strip().lstrip('0')
+
+    def _folder_upc(self, folder):
+        """Normalised UPC of the first tagged audio file in a folder ('' if none)."""
+        try:
+            import mutagen
+            for name in sorted(os.listdir(folder)):
+                if os.path.splitext(name)[1].lower() not in self._AUDIO_EXTS:
+                    continue
+                try:
+                    tags = getattr(mutagen.File(os.path.join(folder, name)), 'tags', None)
+                    v = self._norm_upc(self._read_file_tag(tags, self._UPC_TAG_KEYS)) if tags else ''
+                    if v:
+                        return v
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return ''
+
+    def _same_upc_folder(self, album_dir, upc):
+        """Name of an existing '(YEAR) Album' folder of the same album (same UPC) when
+        this service reports another year, so one album is not split in two folders.
+        Looks in the real library when abq stages downloads (ORPHEUS_DEDUP_ROOT).
+        Returns None to keep album_dir as is; any error -> None."""
+        try:
+            norm = self._norm_upc(upc)
+            if not norm:
+                return None
+            target = os.path.abspath(album_dir.rstrip('/' + chr(92)))
+            final_root = os.environ.get('ORPHEUS_DEDUP_ROOT')
+            base = os.path.abspath(self.path) if getattr(self, 'path', None) else ''
+            if final_root and base and os.path.normcase(target).startswith(os.path.normcase(base) + os.sep):
+                target = os.path.join(final_root, os.path.relpath(target, base))
+            parent, folder = os.path.dirname(target), os.path.basename(target)
+            if not os.path.isdir(parent) or os.path.isdir(target):
+                return None
+            key = (os.path.normcase(parent), self._strip_year_prefix(folder).casefold(), norm)
+            cache = self.__dict__.setdefault('_same_upc_folder_cache', {})
+            if key not in cache:
+                cache[key] = next(
+                    (name for name in sorted(os.listdir(parent))
+                     if name != folder and self._strip_year_prefix(name).casefold() == key[1]
+                     and os.path.isdir(os.path.join(parent, name))
+                     and self._folder_upc(os.path.join(parent, name)) == norm),
+                    None)
+            return cache[key]
+        except Exception:
+            return None
 
     def _folder_audio_count(self, folder):
         try:
@@ -3433,6 +3494,10 @@ class Downloader:
         '(2019) X' when their tracks match by ISRC, instead of creating a second
         folder. Genuinely different same-named albums (different ISRCs) keep their
         own year folder. Fully guarded: any error -> the original path is used."""
+        same_upc = self._same_upc_folder(album_path, getattr(album_info, 'upc', None))
+        if same_upc:
+            self.print('\u21aa Reusing existing album folder (same UPC, different service date): ' + same_upc)
+            return os.path.join(os.path.dirname(album_path.rstrip('/' + chr(92))), same_upc) + '/'
         try:
             if not self._merge_same_name_albums_enabled():
                 return album_path
@@ -3825,6 +3890,12 @@ class Downloader:
                         dir_was_truncated = True
                     safe_segments.append(compact_segment)
 
+                # Same album already saved under another year (another service's date):
+                # file the track in that folder instead of splitting the album.
+                same_upc = self._same_upc_folder(
+                    os.path.join(album_location, *safe_segments), track_info.tags.upc) if safe_segments else None
+                if same_upc:
+                    safe_segments[-1] = same_upc
                 safe_dir = '/'.join(safe_segments)
                 track_filename = f'{safe_dir}/{rel_name}' if rel_name else safe_dir
 
