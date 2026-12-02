@@ -196,12 +196,19 @@ def _evidence(path):
 
 
 def _library_has(index, ev):
-    """True when the library already holds this same recording (same ISRC, channels, duration +-2 s)."""
+    """The library copy of this same recording (same ISRC, or same song key = the song
+    released under another ISRC; channels and duration +-2 s), or None."""
     try:
         from orpheus.audio_evidence import compatible
-        return any(compatible(c, ev) for c in index.candidates(ev.isrc))
+        return next((c for c in index.candidates(ev.isrc, ev.key) if compatible(c, ev)), None)
     except Exception:
-        return False
+        return None
+
+
+def _other_isrc_note(have, ev):
+    if have is None or have.isrc == ev.isrc:
+        return ''
+    return f' (same song under another ISRC: {have.isrc} {os.path.basename(have.path)})'
 
 
 def _library_worse(index, ev):
@@ -209,7 +216,7 @@ def _library_worse(index, ev):
     lower quality than ev (lossless, bits, sample rate) -> ev is an upgrade."""
     try:
         from orpheus.audio_evidence import compatible
-        have = [c for c in index.candidates(ev.isrc) if compatible(c, ev)]
+        have = [c for c in index.candidates(ev.isrc, ev.key) if compatible(c, ev)]
         return bool(have) and all(c.rank < ev.rank for c in have)
     except Exception:
         return False
@@ -240,7 +247,8 @@ def _merge_error_log(src, dst, stats, log):
         log(f'  [stage] could not merge {src}: {e}')
 
 
-def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_of=None, upgrade=False):
+def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_of=None, upgrade=False,
+                resolver=None):
     """Move every finished file under src_root into dst_root (same relative paths).
 
     Returns {'moved','reused','skipped','upgraded','failed':[(path, why)]}.
@@ -254,8 +262,22 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
     evidence_of = evidence_of or _evidence
     stats = {'moved': 0, 'reused': 0, 'skipped': 0, 'upgraded': 0, 'failed': []}
     cleaned = set()
-    for src in list(_iter_files(src_root)):
+    sources = list(_iter_files(src_root))
+    evidence = {}
+    if index is not None:
+        evidence = {s: evidence_of(s) for s in sources if os.path.splitext(s)[1].lower() in AUDIO_EXT}
+    album_keys = {}                   # staged (initial, artist, album) -> song keys in it
+    if resolver is not None:
+        for s, e in evidence.items():
+            parts = os.path.relpath(s, src_root).split(os.sep)
+            if e is not None and e.key and len(parts) >= 4:
+                album_keys.setdefault(tuple(parts[:3]), set()).add(e.key)
+    for src in sources:
         rel = os.path.relpath(src, src_root)
+        parts = rel.split(os.sep)
+        if resolver is not None and len(parts) >= 4:
+            parts[:3] = resolver.resolve(tuple(parts[:3]), album_keys.get(tuple(parts[:3]), set()))
+            rel = os.path.join(*parts)
         dst = os.path.join(dst_root, rel)
         folder = os.path.dirname(dst)
         if folder not in cleaned:
@@ -264,20 +286,25 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
         if os.path.basename(src).lower() == 'error.txt':
             _merge_error_log(src, dst, stats, log)    # a report, not content: never numbered copies
             continue
-        ev = evidence_of(src) if (index is not None and os.path.splitext(src)[1].lower() in AUDIO_EXT) else None
+        ev = evidence.get(src)
         outcome = None
         failure = None
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
                 with (index.claim(ev.isrc) if ev else contextlib.nullcontext()):
                     upgrading = False
-                    if ev and _library_has(index, ev):
+                    have = _library_has(index, ev) if ev else None
+                    if have is not None:
                         upgrading = upgrade and _library_worse(index, ev)
                         if not upgrading:
                             os.remove(src)
                             outcome = 'skipped'
-                            log(f'  [stage] {rel}: the library already has this recording; staged copy dropped')
+                            log(f'  [stage] {rel}: the library already has this recording; staged copy dropped'
+                                + _other_isrc_note(have, ev))
                             break
+                        if have.isrc != ev.isrc:
+                            log(f'  [stage] {rel}: better copy of a song you have under another ISRC'
+                                + _other_isrc_note(have, ev))
                     target = dst
                     in_place = False
                     if os.path.exists(target):
@@ -329,6 +356,15 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
     sweep_orphan_parts()
     _prune_empty(src_root)
     return stats
+
+
+def _resolver(index, final_root, config_dir, log):
+    """Folder matcher for delivery (existing artist/album folders), when the index can tell
+    which songs each folder holds."""
+    if index is None or not hasattr(index, 'keys_under'):
+        return None
+    from utils.folder_match import FolderResolver, load_aliases
+    return FolderResolver(final_root, index, load_aliases(config_dir), log)
 
 
 def delivery_lock(staging_dir, final_root):
@@ -388,7 +424,8 @@ class Stage:
         try:
             with self._delivery_lock():
                 idx = self._open_index()
-                s = publish_dir(self.run_dir, self.final_root, idx, self.log, upgrade=self.upgrade)
+                s = publish_dir(self.run_dir, self.final_root, idx, self.log, upgrade=self.upgrade,
+                                resolver=_resolver(idx, self.final_root, self.config_dir, self.log))
         finally:
             if idx is not None:
                 idx.close()
@@ -467,7 +504,8 @@ def recover_leftovers(staging_dir, final_root, config_dir, log=print, open_index
                 else:
                     cand.close()
             with delivery_lock(staging_dir, final_root):
-                s = publish_dir(run, final_root, idx, log, upgrade=upgrade)
+                s = publish_dir(run, final_root, idx, log, upgrade=upgrade,
+                                resolver=_resolver(idx, final_root, config_dir, log))
         finally:
             if idx is not None:
                 idx.close()

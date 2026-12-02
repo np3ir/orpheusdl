@@ -84,8 +84,15 @@ def decision(idx, info, location, upgrade=False):
     codec = getattr(getattr(info, 'codec', None), 'name', '').upper()
     if duration <= 0 or codec not in {'FLAC', 'ALAC', 'WAV', 'MP3', 'AAC', 'OPUS', 'VORBIS'}:
         return None, location
-    candidates = [e for e in idx.candidates(track_isrc(info))
-                  if abs(e.duration - duration) <= 2 and e.channels == 2]
+    from orpheus.audio_evidence import is_live, song_key
+    artists = getattr(info, 'artists', None) or ['']
+    key = song_key(artists[0], getattr(info, 'name', '') or '', getattr(info, 'explicit', False))
+    isrc = track_isrc(info)
+    if is_live(location):
+        key = None                    # a live/acoustic take is only matched by its ISRC
+    candidates = [e for e in idx.candidates(isrc, key)
+                  if abs(e.duration - duration) <= 2 and e.channels == 2
+                  and (e.isrc == isrc or not is_live(e.path))]
     if not candidates:
         return None, location
     best = candidates[0]
@@ -114,7 +121,7 @@ def replace_worse(idx, new_path, log=logging.warning):
     if new is None:
         return []
     removed = []
-    for old in idx.candidates(new.isrc):
+    for old in idx.candidates(new.isrc, new.key):
         if os.path.normcase(os.path.abspath(old.path)) == os.path.normcase(os.path.abspath(new.path)):
             continue
         if not compatible(old, new) or not old.rank < new.rank:
@@ -138,7 +145,7 @@ def _finish_upgrade(idx, location):
     new = inspect_audio(location)
     if new is None:
         return location
-    others = [c for c in idx.candidates(new.isrc)
+    others = [c for c in idx.candidates(new.isrc, new.key)
               if os.path.normcase(c.path) != os.path.normcase(new.path) and compatible(c, new)]
     if others and not all(c.rank < new.rank for c in others):
         if not _UPGRADE_SUFFIX.search(location):

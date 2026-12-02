@@ -170,7 +170,7 @@ class FakeIndex:
         self.claims = []
         self.added = []
 
-    def candidates(self, isrc):
+    def candidates(self, isrc, key=None):
         return [self.have[isrc]] if isrc in self.have else []
 
     def claim(self, isrc, timeout=3600):
@@ -181,13 +181,13 @@ class FakeIndex:
     def add(self, isrc, path):
         self.added.append((isrc, path))
         from types import SimpleNamespace
-        self.have[isrc] = SimpleNamespace(isrc=isrc, channels=2, duration=200.0)
+        self.have[isrc] = SimpleNamespace(isrc=isrc, channels=2, duration=200.0, key='')
         return True
 
 
 def test_two_runs_delivering_the_same_recording_leave_one_copy(tmp_path):
     from types import SimpleNamespace
-    ev = lambda p: SimpleNamespace(isrc='ISRC00000001', channels=2, duration=200.0)   # noqa: E731
+    ev = lambda p: SimpleNamespace(isrc='ISRC00000001', channels=2, duration=200.0, key='')   # noqa: E731
     lib, index = str(tmp_path / 'lib'), FakeIndex()
     a, b = str(tmp_path / 'stageA'), str(tmp_path / 'stageB')
     write(os.path.join(a, 'A', 'Artist', '(2020) Alb', '01-01. T.flac'), b'download-from-run-A')
@@ -204,10 +204,10 @@ def test_two_runs_delivering_the_same_recording_leave_one_copy(tmp_path):
 def test_a_different_duration_is_not_treated_as_the_same_recording(tmp_path):
     from types import SimpleNamespace
     lib, index = str(tmp_path / 'lib'), FakeIndex()
-    index.have['ISRC00000002'] = SimpleNamespace(isrc='ISRC00000002', channels=2, duration=100.0)
+    index.have['ISRC00000002'] = SimpleNamespace(isrc='ISRC00000002', channels=2, duration=100.0, key='')
     s = str(tmp_path / 'stage')
     write(os.path.join(s, 'X', 'x.flac'), b'long version')
-    ev = lambda p: SimpleNamespace(isrc='ISRC00000002', channels=2, duration=250.0)   # noqa: E731
+    ev = lambda p: SimpleNamespace(isrc='ISRC00000002', channels=2, duration=250.0, key='')   # noqa: E731
     st = sp.publish_dir(s, lib, index, log=lambda *x: None, evidence_of=ev)
     assert st['moved'] == 1 and st['skipped'] == 0
 

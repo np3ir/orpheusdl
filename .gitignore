@@ -22,3 +22,7 @@ docs/DEDUPE_HANDOFF.md
 docs/DEDUPE_VALIDATION.json
 docs/DEDUPE_CHANGESET.json
 PROJECT_CONTEXT.md
+
+# nightly library job: machine-specific settings
+tools/nas_library/nightly_config.json
+tools/nas_library/reports/

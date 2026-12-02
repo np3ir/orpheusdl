@@ -33,6 +33,11 @@ def read_isrc(file_path, root=None):
     return evidence.isrc if evidence else None
 
 
+def read_isrc_key(file_path, root=None):
+    evidence = inspect_audio(file_path, root)
+    return (evidence.isrc, evidence.key or None) if evidence else (None, None)
+
+
 class IsrcLibraryIndex:
     def __init__(self, root, db_dir, print_fn=None, refresh_ttl=900):
         self.root = os.path.abspath(root)
@@ -50,6 +55,11 @@ class IsrcLibraryIndex:
             'path TEXT PRIMARY KEY, mtime REAL, size INTEGER, isrc TEXT)')
         self._conn.execute(
             'CREATE INDEX IF NOT EXISTS ix_isrc ON files(isrc)')
+        # Song key (main artist + title): finds the same song released under another ISRC.
+        if 'skey' not in {r[1] for r in self._conn.execute('PRAGMA table_info(files)')}:
+            self._conn.execute('ALTER TABLE files ADD COLUMN skey TEXT')
+        self._conn.execute(
+            'CREATE INDEX IF NOT EXISTS ix_skey ON files(skey)')
         self._conn.execute(
             'CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)')
         self._conn.commit()
@@ -150,9 +160,9 @@ class IsrcLibraryIndex:
         with ThreadPoolExecutor(max_workers=workers) as ex:
             for offset in range(0, len(to_read), 256):
                 batch = to_read[offset:offset + 256]
-                values = list(ex.map(lambda path: read_isrc(path, self.root), [p for p, _, _ in batch]))
+                values = list(ex.map(lambda path: read_isrc_key(path, self.root), [p for p, _, _ in batch]))
                 with self._mutex, self._conn:
-                    for (path, mtime, size), isrc in zip(batch, values):
+                    for (path, mtime, size), (isrc, skey) in zip(batch, values):
                         # Recheck after reading; don't commit a moving target.
                         try:
                             st = os.stat(path)
@@ -166,8 +176,8 @@ class IsrcLibraryIndex:
                             self._scan_error('Previously indexed audio is now unreadable/untagged: ' + path)
                             continue  # Preserve evidence for retry/review; find() revalidates it.
                         self._conn.execute(
-                            'INSERT OR REPLACE INTO files(path,mtime,size,isrc) VALUES(?,?,?,?)',
-                            (path, mtime, size, isrc))
+                            'INSERT OR REPLACE INTO files(path,mtime,size,isrc,skey) VALUES(?,?,?,?,?)',
+                            (path, mtime, size, isrc, skey))
                 done += len(batch)
                 self._print(f'  [isrc-index] {done}/{len(to_read)} tags inspected')
         # Only an incomplete *traversal* (a directory we couldn't list) must block
@@ -215,19 +225,34 @@ class IsrcLibraryIndex:
         with file_lock(self.lock_path(isrc), timeout=timeout):
             yield
 
-    def candidates(self, isrc):
+    def candidates(self, isrc, key=None):
+        """Library copies of this recording: same ISRC, or (with `key`) the same song
+        key, i.e. the song released again under another ISRC. Each one is re-read
+        from disk; callers still apply the duration/channel gate (compatible())."""
         isrc = str(isrc or '').strip().upper()
-        if not isrc:
+        key = key or None
+        if not isrc and not key:
             return []
         with self._mutex:
             paths = [r[0] for r in self._conn.execute(
-                'SELECT path FROM files WHERE isrc=? ORDER BY path', (isrc,)).fetchall()]
+                'SELECT path FROM files WHERE isrc=? OR (? IS NOT NULL AND skey=?) ORDER BY path',
+                (isrc, key, key)).fetchall()]
         result = []
         for path in paths:
             evidence = inspect_audio(path, self.root)
-            if evidence and evidence.isrc == isrc:
+            if evidence and ((isrc and evidence.isrc == isrc) or (key and evidence.key == key)):
                 result.append(evidence)
         return sorted(result, key=lambda e: (e.rank, -len(e.path), e.path), reverse=True)
+
+    def keys_under(self, folder):
+        """Song keys of the indexed files inside `folder` (used to recognise an album
+        folder that already holds the songs being delivered)."""
+        prefix = os.path.join(os.path.abspath(folder), '')
+        with self._mutex:
+            rows = self._conn.execute(
+                'SELECT skey FROM files WHERE path >= ? AND path < ? AND skey IS NOT NULL',
+                (prefix, prefix + '\U0010ffff')).fetchall()
+        return {r[0] for r in rows}
 
     def find(self, isrc):
         candidates = self.candidates(isrc)
@@ -240,8 +265,9 @@ class IsrcLibraryIndex:
             return False
         with self._mutex, self._conn:
             self._conn.execute(
-                'INSERT OR REPLACE INTO files(path,mtime,size,isrc) VALUES(?,?,?,?)',
-                (evidence.path, evidence.mtime_ns / 1e9, evidence.size, evidence.isrc))
+                'INSERT OR REPLACE INTO files(path,mtime,size,isrc,skey) VALUES(?,?,?,?,?)',
+                (evidence.path, evidence.mtime_ns / 1e9, evidence.size, evidence.isrc,
+                 evidence.key or None))
         return True
 
     def remove(self, path):
