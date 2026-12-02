@@ -34,7 +34,7 @@ The file has two big parts: **`global`** (how the program behaves) and
 | `ignore_existing_files` | Skip files you already downloaded (recommended `true`). |
 | `reverify_existing_files` | Re-check existing files every time (slower; usually `false`). |
 | `isrc_library_dedup` | Don't download a song you already have, even in another folder (matched by ISRC). |
-| `isrc_library_upgrade` | Replace an existing file if a higher-quality version is found. |
+| `isrc_library_upgrade` | Keep only the best copy. When a song you already have is offered in higher quality (more bits or a higher sample rate), `abq` downloads it, checks the real file, puts it in place of the old one and deletes every lower-quality copy of that same recording (same ISRC and duration). If the new file turns out not to be better, it is dropped and your copy is left alone. |
 
 ### artist_downloading — when you download a whole artist
 | Option | What it does |
@@ -228,7 +228,7 @@ El archivo tiene dos partes grandes: **`global`** (cómo se comporta el programa
 | `ignore_existing_files` | Saltar archivos que ya descargaste (recomendado `true`). |
 | `reverify_existing_files` | Volver a comprobar los archivos existentes cada vez (más lento; normalmente `false`). |
 | `isrc_library_dedup` | No bajar una canción que ya tienes, aunque esté en otra carpeta (por ISRC). |
-| `isrc_library_upgrade` | Reemplazar un archivo si aparece una versión de mayor calidad. |
+| `isrc_library_upgrade` | Quedarse solo con la mejor copia. Si una canción que ya tienes aparece en mayor calidad (más bits o mayor frecuencia), `abq` la baja, comprueba el archivo real, la pone en lugar de la vieja y borra las copias de peor calidad de esa misma grabación (mismo ISRC y duración). Si el archivo nuevo no resulta mejor, se descarta y tu copia queda intacta. |
 | `stage_network_downloads` | Si `download_path` es una unidad de red (como un NAS), `abq` **descarga y etiqueta primero en una carpeta local** y entrega los archivos terminados a la red con verificación (tamaño y SHA-256), sin sobrescribir nunca. Así el NAS recibe una escritura ordenada por archivo y un proceso cortado no deja archivos a medio etiquetar en tu biblioteca. Es automático con el mismo comando `abq <enlace>` (por defecto `true`; si el destino es un disco local no hace nada). |
 | `staging_dir` | Carpeta local de preparación. Vacío = `temp/staging` junto a `abq`. Cada ejecución usa una subcarpeta corta; lo que no se pudo entregar se conserva y se reintenta solo en la siguiente ejecución. |
 | `genre_fallback` | Si el servicio no da género (Tidal nunca lo da), buscarlo en Deezer por ISRC y escribirlo en el archivo (por defecto `true`). Las descargas hi-res siguen igual; solo se rellena un género vacío. |

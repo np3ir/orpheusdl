@@ -204,6 +204,27 @@ def _library_has(index, ev):
         return False
 
 
+def _library_worse(index, ev):
+    """True when the library holds this recording but every compatible copy is of strictly
+    lower quality than ev (lossless, bits, sample rate) -> ev is an upgrade."""
+    try:
+        from orpheus.audio_evidence import compatible
+        have = [c for c in index.candidates(ev.isrc) if compatible(c, ev)]
+        return bool(have) and all(c.rank < ev.rank for c in have)
+    except Exception:
+        return False
+
+
+def _is_worse_copy(path, ev):
+    """The file at path is a compatible copy of ev's recording with lower quality."""
+    try:
+        from orpheus.audio_evidence import compatible
+        old = _evidence(path)
+        return old is not None and compatible(old, ev) and old.rank < ev.rank
+    except Exception:
+        return False
+
+
 def _merge_error_log(src, dst, stats, log):
     """orpheus writes error.txt next to the run's files; append it to the one in the library
     (what a direct run does) instead of delivering a new 'error (N).txt' per run."""
@@ -219,17 +240,19 @@ def _merge_error_log(src, dst, stats, log):
         log(f'  [stage] could not merge {src}: {e}')
 
 
-def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_of=None):
+def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_of=None, upgrade=False):
     """Move every finished file under src_root into dst_root (same relative paths).
 
-    Returns {'moved','reused','skipped','failed':[(path, why)]}. Never overwrites.
+    Returns {'moved','reused','skipped','upgraded','failed':[(path, why)]}.
     With an ISRC index, each audio file is delivered under that ISRC's claim: when another run
     (or an earlier download) already put the same recording in the library, the staged copy is
-    dropped instead of creating a numbered duplicate."""
+    dropped instead of creating a numbered duplicate. Never overwrites, except with upgrade:
+    a staged copy of strictly higher quality (measured on the real files) replaces the worse
+    copy of the same recording, and any other worse copies of it are deleted afterwards."""
     import contextlib
     copy = copy or copy_verified          # looked up per call, so it can be replaced
     evidence_of = evidence_of or _evidence
-    stats = {'moved': 0, 'reused': 0, 'skipped': 0, 'failed': []}
+    stats = {'moved': 0, 'reused': 0, 'skipped': 0, 'upgraded': 0, 'failed': []}
     cleaned = set()
     for src in list(_iter_files(src_root)):
         rel = os.path.relpath(src, src_root)
@@ -247,24 +270,38 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
                 with (index.claim(ev.isrc) if ev else contextlib.nullcontext()):
+                    upgrading = False
                     if ev and _library_has(index, ev):
-                        os.remove(src)
-                        outcome = 'skipped'
-                        log(f'  [stage] {rel}: the library already has this recording; staged copy dropped')
-                        break
+                        upgrading = upgrade and _library_worse(index, ev)
+                        if not upgrading:
+                            os.remove(src)
+                            outcome = 'skipped'
+                            log(f'  [stage] {rel}: the library already has this recording; staged copy dropped')
+                            break
                     target = dst
+                    in_place = False
                     if os.path.exists(target):
                         if os.path.getsize(target) == os.path.getsize(src) and _sha256(target) == _sha256(src):
                             os.remove(src)                 # identical: reuse what is already there
                             outcome = 'reused'
                             break
-                        target = _numbered(target)         # different content, same name
+                        in_place = upgrading and _is_worse_copy(target, ev)
+                        if not in_place:
+                            target = _numbered(target)     # different content, same name
+                        # else: verified copy + atomic rename replaces the worse file in place
                     final = copy(src, target)
                     if ev:
                         try:
                             index.add(ev.isrc, final)
                         except Exception:
                             pass
+                    if upgrading:
+                        from orpheus.library_dedup import replace_worse
+                        gone = replace_worse(index, final, log=log)
+                        log(f'  [stage] {rel}: higher quality than the library copy; delivered and '
+                            f'{len(gone) + in_place} lower-quality copy(ies) replaced')
+                        outcome = 'upgraded'
+                        break
                     outcome = 'moved'
                     break
             except Exception as e:
@@ -287,6 +324,8 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
         except OSError:
             pass
         stats['moved'] += 1
+        if outcome == 'upgraded':
+            stats['upgraded'] += 1
     sweep_orphan_parts()
     _prune_empty(src_root)
     return stats
@@ -313,8 +352,9 @@ def _prune_empty(root):
 class Stage:
     """One abq run's staging area: <staging_dir>/<run id>/, owned by this process."""
 
-    def __init__(self, staging_dir, final_root, config_dir, log=print, open_index=None):
+    def __init__(self, staging_dir, final_root, config_dir, log=print, open_index=None, upgrade=False):
         self.final_root = final_root
+        self.upgrade = upgrade          # settings general.isrc_library_upgrade
         self.config_dir = config_dir
         self.log = log
         # short name: the staged file's full path must stay well under the Windows path limit
@@ -327,7 +367,7 @@ class Stage:
         os.makedirs(self.run_dir, exist_ok=True)
         with open(os.path.join(self.run_dir, 'run.pid'), 'w') as f:
             f.write(str(os.getpid()))
-        self.stats = {'moved': 0, 'reused': 0, 'skipped': 0, 'failed': []}
+        self.stats = {'moved': 0, 'reused': 0, 'skipped': 0, 'upgraded': 0, 'failed': []}
         self._open_index = open_index or self._default_index
         self.staging_dir = staging_dir
 
@@ -348,13 +388,14 @@ class Stage:
         try:
             with self._delivery_lock():
                 idx = self._open_index()
-                s = publish_dir(self.run_dir, self.final_root, idx, self.log)
+                s = publish_dir(self.run_dir, self.final_root, idx, self.log, upgrade=self.upgrade)
         finally:
             if idx is not None:
                 idx.close()
         self.stats['moved'] += s['moved']
         self.stats['reused'] += s['reused']
         self.stats['skipped'] += s.get('skipped', 0)
+        self.stats['upgraded'] += s.get('upgraded', 0)
         self.stats['failed'] += s['failed']
         return s
 
@@ -391,7 +432,7 @@ class Stage:
             pass
 
 
-def recover_leftovers(staging_dir, final_root, config_dir, log=print, open_index=None):
+def recover_leftovers(staging_dir, final_root, config_dir, log=print, open_index=None, upgrade=False):
     """Publish files that dead earlier runs left in staging. Live runs are never touched."""
     if not os.path.isdir(staging_dir):
         return 0
@@ -426,7 +467,7 @@ def recover_leftovers(staging_dir, final_root, config_dir, log=print, open_index
                 else:
                     cand.close()
             with delivery_lock(staging_dir, final_root):
-                s = publish_dir(run, final_root, idx, log)
+                s = publish_dir(run, final_root, idx, log, upgrade=upgrade)
         finally:
             if idx is not None:
                 idx.close()

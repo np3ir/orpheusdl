@@ -1829,6 +1829,22 @@ def _spotify_isrcs(core, mtype, mid):
 # --------------------------------------------------------------------------- #
 # Selection
 # --------------------------------------------------------------------------- #
+def library_upgrade_enabled(settings):
+    """settings general.isrc_library_upgrade: replace a library copy when a service has it better."""
+    return bool((((settings or {}).get('global') or {}).get('general') or {}).get('isrc_library_upgrade', False))
+
+
+def offers_upgrade(have, cand):
+    """have: best library copy (AudioEvidence). cand: (id, bit_depth, sample_rate_khz) from a
+    service catalog. True when the service lists a strictly better lossless version. The catalog
+    can overstate; delivery compares the real files and drops a copy that is not better."""
+    try:
+        offer = (1, int(cand[1] or 0), int(round(float(cand[2] or 0) * 1000)))
+    except (TypeError, ValueError, IndexError):
+        return False
+    return offer[1] > 0 and offer[2] > 0 and offer > tuple(have.rank[:3])
+
+
 def choose_service(cands, target, prefer):
     """cands: {service: (id, bd, sr)}. Return an ORDERED list of services to try
     (best first) for this ISRC given the target quality."""
@@ -2129,13 +2145,14 @@ def main():
 
     from utils import stage_publish as _sp
     stage_dir = _sp.resolve_stage_dir(settings, out_path, args.no_stage, args.stage_dir, SCRIPT_DIR)
+    upgrade = library_upgrade_enabled(settings)
     stage_box = {'stage': None}
 
     def get_stage():
         if stage_dir and stage_box['stage'] is None:
             try:
-                _sp.recover_leftovers(stage_dir, out_path, CONFIG_DIR, log)
-                stage_box['stage'] = _sp.Stage(stage_dir, out_path, CONFIG_DIR, log)
+                _sp.recover_leftovers(stage_dir, out_path, CONFIG_DIR, log, upgrade=upgrade)
+                stage_box['stage'] = _sp.Stage(stage_dir, out_path, CONFIG_DIR, log, upgrade=upgrade)
                 log(f'  [stage] downloads are prepared in {stage_box["stage"].run_dir} and delivered to {out_path} '
                     f'when each batch finishes (verified, never overwriting)')
             except Exception as e:
@@ -2320,6 +2337,7 @@ def main():
         # ---- plan ----
         plan = []  # (isrc, ordered_services)
         no_source = 0
+        upgrades = 0
         for isrc, cands in union.items():
             order = choose_service(cands, target, prefer)
             if not order:
@@ -2329,9 +2347,12 @@ def main():
                 continue  # exact hi-res requested, none available
             if idx is not None:
                 try:
-                    if idx.find(isrc):
-                        skipped_have += 1
-                        continue
+                    have = idx.candidates(isrc)
+                    if have:
+                        if not (upgrade and target != 'lossless' and offers_upgrade(have[0], cands[order[0]])):
+                            skipped_have += 1
+                            continue
+                        upgrades += 1
                 except Exception:
                     pass
             plan.append((isrc, order))
@@ -2342,7 +2363,8 @@ def main():
         if args.limit and len(plan) > args.limit:
             plan = plan[:args.limit]
 
-        log(f'\nTo download: {len(plan)}   |   already in library: {skipped_have}   |   '
+        log(f'\nTo download: {len(plan)}{f" (quality upgrades: {upgrades})" if upgrades else ""}   |   '
+            f'already in library: {skipped_have}   |   '
             f'no FLAC source: {no_source}')
 
         # winners by primary service/quality
@@ -2512,6 +2534,7 @@ def main():
                 log(f'  [stage] delivered {st["moved"]} file(s)'
                     f'{", " + str(st["reused"]) + " already identical in the library" if st["reused"] else ""}'
                     f'{", " + str(st["skipped"]) + " dropped (recording already in the library)" if st["skipped"] else ""}'
+                    f'{", " + str(st.get("upgraded", 0)) + " replaced a lower-quality copy" if st.get("upgraded") else ""}'
                     f'{", " + str(len(st["failed"])) + " kept in staging for retry" if st["failed"] else ""}')
             except Exception as e:
                 log(f'  [stage] final delivery failed ({e}); files stay in staging and are retried next run')

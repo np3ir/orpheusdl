@@ -515,8 +515,9 @@ def _start_stage(settings, path):
         return None
     config_dir = os.path.join(here, 'config')
     try:
-        sp.recover_leftovers(stage_dir, path, config_dir, print)
-        stage = sp.Stage(stage_dir, path, config_dir, print)
+        upgrade = bool((((settings or {}).get('global') or {}).get('general') or {}).get('isrc_library_upgrade', False))
+        sp.recover_leftovers(stage_dir, path, config_dir, print, upgrade=upgrade)
+        stage = sp.Stage(stage_dir, path, config_dir, print, upgrade=upgrade)
     except Exception as e:
         print(f'  [stage] could not start staging ({e}); downloading straight into {path}')
         return None
@@ -540,6 +541,7 @@ def _finish_stage(stage):
         print(f'  [stage] delivered {st["moved"]} file(s)'
               f'{", " + str(st["reused"]) + " already identical in the library" if st["reused"] else ""}'
               f'{", " + str(st["skipped"]) + " dropped (recording already in the library)" if st["skipped"] else ""}'
+              f'{", " + str(st.get("upgraded", 0)) + " replaced a lower-quality copy" if st.get("upgraded") else ""}'
               f'{", " + str(len(st["failed"])) + " kept in staging for retry" if st["failed"] else ""}')
     except Exception as e:
         print(f'  [stage] final delivery failed ({e}); files stay in staging and are retried next run')

@@ -5935,7 +5935,8 @@ class Downloader:
                     except OSError:
                         pass  # Ignore cleanup errors
 
-                register_completed(_isrc_idx, track_info, final_location)
+                final_location = register_completed(_isrc_idx, track_info, final_location,
+                                   self.global_settings.get('general', {}).get('isrc_library_upgrade', False))
                 return return_with_blank_line(final_location)
             except Exception as e:
                 # If tagging fails, treat it as a failed download for concurrent download tracking

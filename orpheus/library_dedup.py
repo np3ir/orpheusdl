@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 import logging
 import os
+import re
 import time
 
 from utils.atomic_io import file_lock
@@ -72,7 +73,8 @@ async def track_guard_async(downloader, info):
 def decision(idx, info, location, upgrade=False):
     """Return (existing match, safe proposed location).
 
-    Quality upgrades are additive: an older copy is retained for planned cleanup.
+    With upgrade, a better incoming version is downloaded next to the old one; the
+    worse copy is removed only after the new file is complete (replace_worse).
     No overwrite/deletion is authorized by this helper. Unknown duration or
     spatial codecs are not compared across folders.
     """
@@ -100,18 +102,78 @@ def decision(idx, info, location, upgrade=False):
     return best.path, location
 
 
-def register_completed(idx, info, location):
+_UPGRADE_SUFFIX = re.compile(r' \(\d+bit-\d+Hz\)(?=\.[^.\\/]+$)')
+
+
+def replace_worse(idx, new_path, log=logging.warning):
+    """A better copy of a recording is now in the library: delete every compatible copy
+    (same ISRC, channels, duration +-2 s) whose quality rank is strictly lower, and drop it
+    from the index. Equal or better copies are never touched. Returns the removed paths."""
+    from orpheus.audio_evidence import compatible, inspect_audio
+    new = inspect_audio(new_path)
+    if new is None:
+        return []
+    removed = []
+    for old in idx.candidates(new.isrc):
+        if os.path.normcase(os.path.abspath(old.path)) == os.path.normcase(os.path.abspath(new.path)):
+            continue
+        if not compatible(old, new) or not old.rank < new.rank:
+            continue
+        try:
+            os.remove(old.path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log(f'Could not remove the lower-quality copy {old.path}: {e}')
+            continue
+        idx.remove(old.path)
+        removed.append(old.path)
+    return removed
+
+
+def _finish_upgrade(idx, location):
+    """Direct (unstaged) download saved next to an older copy as '<name> (NNbit-NNNNHz).ext':
+    keep it only if it really is better, then give it the plain name."""
+    from orpheus.audio_evidence import compatible, inspect_audio
+    new = inspect_audio(location)
+    if new is None:
+        return location
+    others = [c for c in idx.candidates(new.isrc)
+              if os.path.normcase(c.path) != os.path.normcase(new.path) and compatible(c, new)]
+    if others and not all(c.rank < new.rank for c in others):
+        if not _UPGRADE_SUFFIX.search(location):
+            return location          # not an upgrade download (e.g. forced): leave everything
+        # The real file is not better than what the library had: drop the extra copy.
+        os.remove(location)
+        idx.remove(location)
+        logging.warning('Downloaded copy is not better than the library copy; removed %s', location)
+        return None
+    replace_worse(idx, location)
+    plain = _UPGRADE_SUFFIX.sub('', location)
+    if plain != location and not os.path.exists(plain):
+        os.replace(location, plain)
+        idx.remove(location)
+        idx.add(new.isrc, plain)
+        return plain
+    return location
+
+
+def register_completed(idx, info, location, upgrade=False):
+    """Index a finished file; returns its final path (an upgrade may rename it)."""
     if idx is None:
-        return
+        return location
     staged_root = os.environ.get('ORPHEUS_DEDUP_ROOT')
     if staged_root:
         from orpheus.audio_evidence import in_library
         if not in_library(os.path.abspath(location), staged_root):
-            return   # file sits in abq's staging folder; it is indexed when it is delivered
+            return location   # file sits in abq's staging folder; it is indexed (and upgraded) when it is delivered
     try:
         if not idx.add(track_isrc(info), location):
             logging.warning('Completed audio was not indexed: missing/mismatched ISRC or unreadable metadata: %s', location)
+        elif upgrade:
+            return _finish_upgrade(idx, location) or location
     except Exception:
         # Audio is already complete; do not misreport a successful transfer as
         # failed because the local index is busy/unavailable. Never hide it.
         logging.exception('Could not register completed audio in ISRC index: %s', location)
+    return location
