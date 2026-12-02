@@ -45,8 +45,11 @@ def busy():
 
 
 def ssh(c, cmd, stdin=None):
-    return subprocess.run(['ssh', '-i', c['ssh_key'], '-o', 'BatchMode=yes', c['ssh_host'], cmd],
-                          input=stdin, capture_output=True)
+    # Windows OpenSSH can hang on exit when stdin is left open, hence DEVNULL; the
+    # timeout keeps a dead connection from blocking the night.
+    kw = {'input': stdin} if stdin is not None else {'stdin': subprocess.DEVNULL}
+    return subprocess.run(['ssh', '-i', c['ssh_key'], '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30',
+                           c['ssh_host'], cmd], capture_output=True, timeout=3 * 3600, **kw)
 
 
 def apply_updates(db, rows, log):
