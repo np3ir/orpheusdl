@@ -52,11 +52,26 @@ def lookup(core, svc, isrc):
     return None
 
 
-def verdict(ids_a, ids_b):
+def only_signs_differ(a, b):
+    """Names equal once case, spaces and punctuation are ignored (letters and accents
+    identical): "Adolescent´s" / "Adolescent's", "IAmSu" / "IamSu!", "NG2" / "NG²"."""
+    import unicodedata
+    def key(t):
+        t = unicodedata.normalize('NFKC', t.split('\\')[-1]).casefold()
+        return ''.join(c for c in t if c.isalnum())
+    return bool(key(a)) and key(a) == key(b)
+
+
+def verdict(ids_a, ids_b, name_a='', name_b=''):
+    """Same artist needs a majority of the services that answered (2+ matching); a 2-2 tie
+    only counts when the names differ in signs alone (Zoë / Zoé, Träin / Train stay apart)."""
     same = [s for s in SERVICES if ids_a[s] & ids_b[s]]
     diff = [s for s in SERVICES if ids_a[s] and ids_b[s] and not ids_a[s] & ids_b[s]]
-    v = ('MISMO' if len(same) >= 2 else 'DISTINTO' if not same and len(diff) >= 2 else
-         'DUDOSO' if same else 'SIN DATOS')
+    if len(same) >= 2 and (len(same) > len(diff) or
+                           (len(same) == len(diff) and only_signs_differ(name_a, name_b))):
+        v = 'MISMO'
+    else:
+        v = 'DISTINTO' if not same and len(diff) >= 2 else 'DUDOSO' if same else 'SIN DATOS'
     return v, same, diff
 
 
@@ -86,7 +101,7 @@ def main(src, approved_out, report_out, cache_path):
         for r in rows:
             if len(r) < 4:
                 continue
-            v, same, diff = verdict(ids(r[2]), ids(r[3]))
+            v, same, diff = verdict(ids(r[2]), ids(r[3]), r[0], r[1])
             tally[v] += 1
             rep.write(f'{r[0]}\t{r[1]}\t{v}\tiguales: {",".join(same)}; distintos: {",".join(diff)}\n')
             if v == 'MISMO':

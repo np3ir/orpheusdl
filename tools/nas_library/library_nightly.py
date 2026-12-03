@@ -316,6 +316,15 @@ def join_folders(state, ch, log, aliases):
                 approved.add(frozenset((tuple(p[0].split(B, 1)), tuple(p[1].split(B, 1)))))
     except OSError:
         pass
+    blocked = set()                         # pairs a join was undone for: never joined again
+    try:
+        for l in open(os.path.join(OUT, 'artist_joins_blocked.tsv'), encoding='utf-8'):
+            p = l.rstrip('\n').split('\t')
+            if len(p) >= 2:
+                blocked.add(frozenset((tuple(p[0].split(B, 1)), tuple(p[1].split(B, 1)))))
+    except OSError:
+        pass
+    approved -= blocked
     conflicts, art_map, lookalikes = [], {}, []
     for g, members in groups.items():
         if len(members) < 2 or not g:        # symbol-only names ("¥$", "!!!") fold to nothing
@@ -323,6 +332,8 @@ def join_folders(state, ch, log, aliases):
         members.sort(key=lambda ia: -art_size[ia])
         big = members[0]
         for m in members[1:]:
+            if frozenset((m, big)) in blocked:
+                continue
             shared = len(art_keys[m] & art_keys[big])
             if shared >= 3 and shared >= 0.05 * min(len(art_keys[m]), len(art_keys[big])):
                 art_map[m] = big
