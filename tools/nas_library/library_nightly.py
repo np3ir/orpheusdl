@@ -295,16 +295,30 @@ def join_folders(state, ch, log, aliases):
         a = album_dir(r[0])
         if a:
             albums[a].add(r[3]) if r[3] else albums.setdefault(a, set())
-    art_keys, art_size = defaultdict(set), Counter()
+    art_keys, art_size, art_isrcs = defaultdict(set), Counter(), defaultdict(set)
     for (i, a, al), ks in albums.items():
         art_keys[(i, a)] |= ks
         art_size[(i, a)] += len(ks)
+    for r in state.values():
+        a = album_dir(r[0])
+        if a and r[4]:
+            art_isrcs[a[:2]].add(r[4])
     groups = defaultdict(list)
     for ia in art_keys:
         groups[fold(ia[1])].append(ia)
-    conflicts, art_map = [], {}
+    # look-alike folders the 4 services said are the same artist (run_nightly.py on the PC
+    # checks the service artist IDs of sample ISRCs and writes this file)
+    approved = set()
+    try:
+        for l in open(os.path.join(OUT, 'artist_joins_approved.tsv'), encoding='utf-8'):
+            p = l.rstrip('\n').split('\t')
+            if len(p) >= 2:
+                approved.add(frozenset((tuple(p[0].split(B, 1)), tuple(p[1].split(B, 1)))))
+    except OSError:
+        pass
+    conflicts, art_map, lookalikes = [], {}, []
     for g, members in groups.items():
-        if len(members) < 2:
+        if len(members) < 2 or not g:        # symbol-only names ("¥$", "!!!") fold to nothing
             continue
         members.sort(key=lambda ia: -art_size[ia])
         big = members[0]
@@ -312,6 +326,15 @@ def join_folders(state, ch, log, aliases):
             shared = len(art_keys[m] & art_keys[big])
             if shared >= 3 and shared >= 0.05 * min(len(art_keys[m]), len(art_keys[big])):
                 art_map[m] = big
+            elif frozenset((m, big)) in approved:
+                art_map[m] = big
+            else:
+                lookalikes.append((m, big))
+    with open(os.path.join(OUT, 'artist_lookalikes.tsv'), 'w', encoding='utf-8') as f:
+        for m, big in lookalikes:
+            sm, sb = sorted(art_isrcs[m])[:6], sorted(art_isrcs[big])[:6]
+            f.write(f'{m[0]}{B}{m[1]}\t{big[0]}{B}{big[1]}\t{",".join(sm)}\t{",".join(sb)}\n')
+    log(f'artistas parecidos sin canciones en común (los revisa el PC con los 4 servicios): {len(lookalikes)}')
     for m, big in art_map.items():
         src, dst = os.path.join(ROOT, *m), os.path.join(ROOT, *big)
         for alb in sorted(os.listdir(src)) if os.path.isdir(src) else []:

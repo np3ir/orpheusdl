@@ -75,6 +75,30 @@ def apply_updates(db, rows, log):
     log(f'índice {db}: {gone} filas quitadas, {put} puestas')
 
 
+def check_lookalikes(c, d, log):
+    """Look-alike artist folders without shared songs (listed by the NAS last run): ask the
+    4 services for their artist IDs (artist_ids.py, OrpheusDL's .venv) and send the pairs
+    they agree on back to the NAS, which joins them in this run."""
+    import tempfile
+    rows = ssh(c, f'cat ~/{d}/out/artist_lookalikes.tsv 2>/dev/null').stdout
+    if not rows.strip():
+        return
+    tmp = tempfile.mkdtemp(prefix='lookalikes_')
+    src, ok, rep = (os.path.join(tmp, n) for n in ('in.tsv', 'approved.tsv', 'report.tsv'))
+    open(src, 'wb').write(rows)
+    py = os.path.join(ORPHEUS, '.venv', 'Scripts', 'python.exe')
+    r = subprocess.run([py, os.path.join(HERE, 'artist_ids.py'), src, ok, rep,
+                        os.path.join(ORPHEUS, 'config', 'artist_id_cache.json')],
+                       capture_output=True, stdin=subprocess.DEVNULL, timeout=3 * 3600)
+    out = r.stdout.decode('utf-8', 'replace').strip().splitlines()
+    if r.returncode or not os.path.exists(ok):
+        log('comprobación de artistas con los 4 servicios falló: ' + r.stderr.decode('utf-8', 'replace')[-300:])
+        return
+    log(out[-1] if out else 'artistas parecidos revisados')
+    if not DRY:
+        ssh(c, f'cat > ~/{d}/out/artist_joins_approved.tsv', stdin=open(ok, 'rb').read())
+
+
 def main():
     c = cfg()
     os.makedirs(c['report_dir'], exist_ok=True)
@@ -94,6 +118,7 @@ def main():
             r = ssh(c, f'mkdir -p ~/{d}/out && cat > ~/{d}/{name}', stdin=open(path, 'rb').read())
             if r.returncode:
                 raise RuntimeError(f'no se pudo copiar {name} al NAS: {r.stderr.decode(errors="replace")[-300:]}')
+        check_lookalikes(c, d, log)
         r = ssh(c, f'cd ~/{d} && PYTHONPATH=~/{d} python3 -u library_nightly.py' + (' --dry-run' if DRY else ''))
         lines.extend(r.stdout.decode('utf-8', 'replace').splitlines())
         if r.returncode:
