@@ -1975,6 +1975,7 @@ class Downloader:
                         await tidal_rpm.acquire()
                     track_info = await loop.run_in_executor(None, get_track_info_wrapper)
                     track_info = self._ensure_track_info_id(track_info, track_id)
+                    track_info = await loop.run_in_executor(None, self._apply_canonical_date, track_info)
                     file_sep = resolve_filename_separator(self.global_settings.get('formatting'))
                     track_name = f"{file_sep.join(track_info.artists)} - {track_info.name}"
                     self._apply_track_index_to_tags(
@@ -3477,9 +3478,61 @@ class Downloader:
                      and os.path.isdir(os.path.join(parent, name))
                      and self._folder_upc(os.path.join(parent, name)) == norm),
                     None)
+                if cache[key]:
+                    cache[key] = self._rename_to_agreed_year(parent, cache[key], folder, upc)
             return cache[key]
         except Exception:
             return None
+
+    def _rename_to_agreed_year(self, parent, existing, wanted, upc):
+        """The album already has a folder under another year than the one the services
+        agree on: rename it now, while downloading, and move its index rows. Only when
+        the agreed date is known and the new name is free; otherwise keep the folder."""
+        day = self._canonical_release_date(upc)
+        if not day or existing == wanted or not wanted.startswith(f'({day[:4]}) '):
+            return existing
+        old, new = os.path.join(parent, existing), os.path.join(parent, wanted)
+        if os.path.exists(new):
+            return existing
+        try:
+            os.rename(old, new)
+        except OSError as exc:
+            self.print(f'Could not rename album folder {existing} -> {wanted}: {exc}')
+            return existing
+        idx = self._get_isrc_library_index()
+        if idx is not None:
+            try:
+                idx.rename_dir(old, new)
+            finally:
+                idx.close()
+        self.print(f'↪ Album folder renamed to the date the services agree on: {existing} -> {wanted}')
+        return wanted
+
+    def _canonical_release_date(self, upc):
+        """Earliest date TIDAL/Qobuz/Deezer/Apple give the album (utils.release_date),
+        or None to keep the service's own date. Never raises."""
+        if not self._norm_upc(upc):
+            return None
+        try:
+            from utils import release_date
+
+            def qobuz_search(code):
+                mod = self.loaded_modules.get('qobuz') or self.load_module('qobuz')
+                return mod.session.search('album', code, 10).get('albums', {}).get('items', [])
+            row = release_date.resolve(upc, qobuz_search)
+            return row['date'] if row else None
+        except Exception:
+            logging.exception('Could not resolve the album date across services for UPC %s', upc)
+            return None
+
+    def _apply_canonical_date(self, track_info):
+        """Same album -> same date in the tag and the folder, whatever service sells it."""
+        tags = getattr(track_info, 'tags', None)
+        day = self._canonical_release_date(getattr(tags, 'upc', None)) if tags else None
+        if day:
+            tags.release_date = day
+            track_info.release_year = int(day[:4])
+        return track_info
 
     def _folder_audio_count(self, folder):
         try:
@@ -3583,6 +3636,9 @@ class Downloader:
         album_tags['label'] = sanitise_name(album_info.label) if album_info.label else ''
         album_tags['catalog_number'] = sanitise_name(album_info.catalog_number) if album_info.catalog_number else ''
         album_tags['platform'] = self._platform_folder_name()
+        day = self._canonical_release_date(album_info.upc)
+        if day:
+            album_tags['release_year'] = day[:4]
 
         album_format_template = self._resolve_album_format_template(use_discography_format)
         album_format_setting = 'Discography folder format' if use_discography_format else 'Album folder format'
@@ -4812,6 +4868,7 @@ class Downloader:
                 track_info = await finish_io(loop.run_in_executor(None, get_track_info_fallback))
                 track_info = self._ensure_track_info_id(track_info, track_id)
                 self._apply_album_context_to_track(track_info, extra_kwargs)
+                track_info = await finish_io(loop.run_in_executor(None, self._apply_canonical_date, track_info))
                 
                 self._apply_track_index_to_tags(track_info, track_index, number_of_tracks)
 
@@ -5233,6 +5290,7 @@ class Downloader:
                 track_info = self.service.get_track_info(track_id, quality_tier, codec_options, **track_info_kwargs)
                 track_info = self._ensure_track_info_id(track_info, track_id)
                 self._apply_album_context_to_track(track_info, safe_extra_kwargs)
+                self._apply_canonical_date(track_info)
 
                 # Drop duplicate artist names (e.g. the album/main artist repeated in
                 # the track artist list) — case/accent-insensitive, order preserved — so

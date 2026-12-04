@@ -270,6 +270,17 @@ class IsrcLibraryIndex:
                  evidence.key or None))
         return True
 
+    def rename_dir(self, old_dir, new_dir):
+        """A library folder was renamed: move its indexed files to the new folder."""
+        old, new = os.path.abspath(old_dir).rstrip('\\/'), os.path.abspath(new_dir).rstrip('\\/')
+        with self._mutex, self._conn:
+            rows = self._conn.execute(
+                "SELECT path FROM files WHERE substr(path,1,?)=?", (len(old) + 1, old + os.sep)).fetchall()
+            for (path,) in rows:
+                self._conn.execute('UPDATE OR REPLACE files SET path=? WHERE path=?',
+                                   (new + path[len(old):], path))
+        return len(rows)
+
     def remove(self, path):
         with self._mutex, self._conn:
             self._conn.execute('DELETE FROM files WHERE path=?', (os.path.abspath(path),))
