@@ -335,3 +335,83 @@ def test_qobuz_performers_list_is_read():
             'Soledad, MainArtist, AssociatedPerformer - Juan Perez, Composer')
     names = abq._qobuz_performers(text)
     assert 'Soledad' in names and 'Juan Perez' not in names   # composers are not performers
+
+
+def test_apple_playlist_id_from_link():
+    f = abq._apple_playlist_id
+    assert f('https://music.apple.com/library/playlist/p.eoGxRMEuJLGox5') == 'p.eoGxRMEuJLGox5'
+    assert f('https://music.apple.com/us/playlist/mix/pl.u-abc123') == 'pl.u-abc123'
+    assert f('https://music.apple.com/us/album/x/123') is None
+    assert f('https://music.apple.com/us/station/love/ra.q-MO3UCQ') is None
+
+
+class _PlaylistApi(_FakeApple):
+    storefront = 'us'
+
+    def get(self, path, params=None):
+        if path == '/me/library/playlists/p.x/tracks':
+            return {'data': [{'attributes': {'playParams': {'catalogId': '11'}}},
+                             {'attributes': {'playParams': {'catalogId': '11'}}},   # repeat
+                             {'attributes': {'playParams': {}}},                     # upload
+                             {'attributes': {'playParams': {'catalogId': '22'}}}]}
+        if path == '/catalog/us/songs':
+            assert params['ids'] == '11,22'
+            return {'data': [{'type': 'songs', 'id': '11', 'attributes': {'isrc': 'a1'}, 'q': (16, 44.1)},
+                             {'type': 'songs', 'id': '22', 'attributes': {'isrc': 'b2'}, 'q': (24, 96.0)}]}
+        if path == '/catalog/us/playlists/pl.u-1/tracks':
+            return {'data': [{'type': 'songs', 'id': '33', 'attributes': {'isrc': 'c3'}, 'q': (16, 44.1)},
+                             {'type': 'music-videos', 'id': '44'}]}
+        raise AssertionError(path)
+
+
+def test_apple_library_playlist_maps_to_catalog_songs(apple):
+    core = apple(_PlaylistApi())
+    assert abq.source_isrcs(core, 'applemusic', 'playlist', 'p.x') == {'A1', 'B2'}
+    assert abq.probe_isrc(core, 'applemusic', 'B2') == ('22', 24, 96.0)
+
+
+def test_apple_catalog_playlist_keeps_only_songs(apple):
+    core = apple(_PlaylistApi())
+    assert abq.source_isrcs(core, 'applemusic', 'playlist', 'pl.u-1') == {'C3'}
+
+
+def test_apple_station_id_from_link():
+    assert abq._apple_station_id('https://music.apple.com/us/station/love/ra.q-MO3UCQ') == 'ra.q-MO3UCQ'
+    assert abq._apple_station_id('https://music.apple.com/us/album/x/123') is None
+
+
+class _Resp:
+    status_code = 200
+
+    def __init__(self, data):
+        self._d = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {'data': self._d}
+
+
+def test_apple_station_takes_distinct_songs_up_to_limit_and_stops_when_dry(monkeypatch):
+    monkeypatch.setattr(abq.time, 'sleep', lambda s: None)
+    batches = iter([[{'type': 'songs', 'id': '1'}, {'type': 'songs', 'id': '2'}],
+                    [{'type': 'songs', 'id': '2'}, {'type': 'songs', 'id': '3'}]])
+
+    class Http:
+        def post(self, url, headers=None, json=None, timeout=0):
+            return _Resp(next(batches, []))      # then the station gives nothing new
+
+    class Api(_PlaylistApi):
+        http = Http()
+
+        def headers(self, refresh=False):
+            return {}
+
+        def get(self, path, params=None):
+            assert path == '/catalog/us/songs'
+            return {'data': [{'type': 'songs', 'id': i} for i in params['ids'].split(',')]}
+
+    got = abq._apple_station_songs(Api(), 'ra.x', limit=10)
+    assert [s['id'] for s in got] == ['1', '2', '3']
+    assert len(abq._apple_station_songs(Api(), 'ra.x', limit=10)) == 0   # batches exhausted: stops after 5 dry rounds

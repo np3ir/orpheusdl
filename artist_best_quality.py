@@ -51,6 +51,8 @@ import requests
 
 from utils import deezer_public
 
+AMP_BASE = 'https://amp-api.music.apple.com/v1'
+
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_DIR = os.path.join(SCRIPT_DIR, 'config')
 SETTINGS_PATH = os.path.join(CONFIG_DIR, 'settings.json')
@@ -1498,11 +1500,93 @@ def apple_source(core, link, active):
     caller then translates the link with MusicLink as before."""
     if 'music.apple.com' not in link or 'applemusic' not in active or not _apple_api(core):
         return None
+    pid = _apple_playlist_id(link)
+    if pid:
+        return 'playlist', pid
+    sid = _apple_station_id(link)
+    if sid:
+        return 'station', sid
     try:
         mm = core.module('applemusic').custom_url_parse(link)
     except Exception:
         return None
     return mm.media_type.name, str(mm.media_id)
+
+
+def _apple_playlist_id(link):
+    """Apple playlist id in a music.apple.com link: 'pl.…' (catalog playlist) or 'p.…'
+    (one of the user's own library playlists, /library/playlist/p.…); else None."""
+    parts = [p for p in urlparse(link).path.split('/') if p]
+    last = parts[-1] if parts else ''
+    return last if 'playlist' in parts and last.startswith(('pl.', 'p.')) else None
+
+
+def _apple_paged(api, path, params):
+    out = []
+    while path:
+        page = api.get(path, params)
+        out += page.get('data') or []
+        nxt = page.get('next')
+        path = nxt.replace('/v1', '', 1) if nxt else None
+    return out
+
+
+def _apple_playlist_songs(api, pid):
+    """Catalog songs (with extendedAssetUrls, which alac_quality needs) of an Apple
+    playlist. A library playlist lists the user's library copies: each is swapped for
+    its catalog song (playParams.catalogId); uploaded files with no catalog song are
+    skipped."""
+    sf = api.storefront
+    if not pid.startswith('p.'):
+        return [s for s in _apple_paged(api, f'/catalog/{sf}/playlists/{pid}/tracks',
+                                        {'extend': 'extendedAssetUrls', 'limit': 100})
+                if s.get('type') == 'songs']
+    items = _apple_paged(api, f'/me/library/playlists/{pid}/tracks', {'limit': 100})
+    ids = [str(((i.get('attributes') or {}).get('playParams') or {}).get('catalogId') or '') for i in items]
+    ids = list(dict.fromkeys(i for i in ids if i.isdigit()))
+    if len(ids) < len(items):
+        log(f'  applemusic: {len(items) - len(ids)} item(s) have no catalog song '
+            f'(uploads, local files or repeats) -> not downloadable')
+    return _apple_catalog_songs(api, ids)
+
+
+def _apple_catalog_songs(api, ids):
+    """Catalog songs (with extendedAssetUrls) for Apple catalog ids, 100 per request."""
+    songs = []
+    for k in range(0, len(ids), 100):
+        data = api.get(f'/catalog/{api.storefront}/songs', {'ids': ','.join(ids[k:k + 100]),
+                                                            'extend': 'extendedAssetUrls'}).get('data') or []
+        songs += [s for s in data if s.get('type') == 'songs']
+    return songs
+
+
+APPLE_STATION_TRACKS = 100   # a station never ends: take this many distinct songs from it
+
+
+def _apple_station_id(link):
+    parts = [p for p in urlparse(link).path.split('/') if p]
+    last = parts[-1] if parts else ''
+    return last if 'station' in parts and last.startswith('ra.') else None
+
+
+def _apple_station_songs(api, sid, limit=APPLE_STATION_TRACKS):
+    """The first `limit` distinct songs an Apple station plays (it hands out two per
+    next-tracks call), as catalog songs. Stops early once the station stops giving
+    new songs. Reading a station counts as playing it on the user's account."""
+    ids, dry = [], 0
+    while len(ids) < limit and dry < 5:
+        headers = dict(api.headers(), **{'Content-Type': 'application/json'})
+        r = api.http.post(f'{AMP_BASE}/me/stations/next-tracks/{sid}', headers=headers, json={}, timeout=30)
+        if r.status_code == 401:
+            api.headers(refresh=True)
+            continue
+        r.raise_for_status()
+        new = [x['id'] for x in r.json().get('data') or []
+               if x.get('type') == 'songs' and x['id'] not in ids]
+        ids += new
+        dry = 0 if new else dry + 1
+        time.sleep(0.3)
+    return _apple_catalog_songs(api, ids[:limit])
 
 
 def _apple_source_isrcs(core, mtype, mid):
@@ -1512,8 +1596,13 @@ def _apple_source_isrcs(core, mtype, mid):
     api = _apple_api(core)
     if not api:
         return set()
-    songs = call_timeout(lambda: [api.song(mid)] if mtype == 'track' else api.album_songs(mid),
-                         60, default=None, label=f'applemusic {mtype} {mid}') or []
+    if mtype == 'playlist':
+        fetch, wait = (lambda: _apple_playlist_songs(api, mid)), 600
+    elif mtype == 'station':
+        fetch, wait = (lambda: _apple_station_songs(api, mid)), 600
+    else:
+        fetch, wait = (lambda: [api.song(mid)] if mtype == 'track' else api.album_songs(mid)), 60
+    songs = call_timeout(fetch, wait, default=None, label=f'applemusic {mtype} {mid}') or []
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(8) as ex:
         quals = list(ex.map(api.alac_quality, songs))
@@ -2180,7 +2269,7 @@ def main():
     forced_isrcs = None
     os.chdir(SCRIPT_DIR)
     core = Core()
-    # Apple Music song/album/artist links are read from Apple itself when its module works:
+    # Apple Music song/album/artist/playlist/station links are read from Apple itself when its module works:
     # MusicLink would swap in another service's edition (with its own track list).
     apple_src = apple_source(core, link, active)
     from utils import musiclink as _ml
