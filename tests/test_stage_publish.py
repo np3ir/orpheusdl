@@ -116,6 +116,22 @@ def test_finish_keeps_undelivered_and_recovery_delivers_it(tmp_path, monkeypatch
     assert not os.path.exists(stg.run_dir)
 
 
+def test_busy_library_postpones_delivery_instead_of_crashing(tmp_path, monkeypatch):
+    lib, cfg = str(tmp_path / 'lib'), str(tmp_path / 'cfg')
+    os.makedirs(lib)
+    stg = sp.Stage(str(tmp_path / 'staging'), lib, cfg, log=lambda *a: None, open_index=lambda: None)
+    write(os.path.join(stg.run_dir, 'B', 'b.flac'))
+
+    def busy():
+        raise TimeoutError('Timed out waiting for file lock')
+    monkeypatch.setattr(stg, '_delivery_lock', busy)
+    assert stg.publish()['moved'] == 0
+    assert os.path.exists(os.path.join(stg.run_dir, 'B', 'b.flac'))             # still staged
+    monkeypatch.undo()
+    assert stg.publish()['moved'] == 1                                           # next batch delivers it
+    assert os.path.exists(os.path.join(lib, 'B', 'b.flac'))
+
+
 def test_recovery_never_touches_a_live_run(tmp_path):
     lib, cfg = str(tmp_path / 'lib'), str(tmp_path / 'cfg')
     os.makedirs(lib)

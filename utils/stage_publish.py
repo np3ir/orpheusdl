@@ -426,6 +426,11 @@ class Stage:
                 idx = self._open_index()
                 s = publish_dir(self.run_dir, self.final_root, idx, self.log, upgrade=self.upgrade,
                                 resolver=_resolver(idx, self.final_root, self.config_dir, self.log))
+        except TimeoutError:
+            # other abq instances kept the library busy: files stay staged for the next publish
+            # (or, after finish(), for the next abq start) instead of killing this run
+            self.log('  [stage] library busy with other abq runs; delivery postponed')
+            return {'moved': 0, 'reused': 0, 'skipped': 0, 'upgraded': 0, 'failed': []}
         finally:
             if idx is not None:
                 idx.close()
