@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>El Vigilante — Descargas</title>
+<meta name="description" content="Descarga música en la mejor calidad (FLAC) de TIDAL, Qobuz, Deezer y Apple Music con tus propias cuentas.">
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --text:#eef0f4; --muted:#a6adbb; --accent:#f5b301; --line:#2a2f3a; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f6f7f9; --card:#fff; --text:#15171c; --muted:#555c69; --accent:#b07d00; --line:#dde1e7; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  h1 { font-size:1.9rem; margin:.2em 0; }
+  h2 { font-size:1.25rem; margin:1.8em 0 .5em; }
+  p.lead { color:var(--muted); font-size:1.1rem; }
+  a { color:var(--accent); }
+  .lang { background:none; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:6px 12px; font:inherit; cursor:pointer; }
+  .download { display:inline-block; margin:18px 0 6px; background:var(--accent); color:#111; text-decoration:none; font-weight:700; padding:14px 26px; border-radius:10px; font-size:1.1rem; }
+  .download:focus-visible, .lang:focus-visible { outline:3px solid var(--text); outline-offset:3px; }
+  .note { color:var(--muted); font-size:.95rem; }
+  ol.steps { padding-left:1.3em; }
+  ol.steps li { margin:.6em 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 20px; margin:12px 0; }
+  .warn { border-left:4px solid var(--accent); }
+  code { background:var(--card); border:1px solid var(--line); border-radius:5px; padding:1px 6px; font-size:.92em; }
+  [data-lang] { display:none; }
+  html[lang="es"] [data-lang="es"], html[lang="en"] [data-lang="en"] { display:revert; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <strong>El Vigilante</strong>
+    <button class="lang" type="button" id="lang" aria-label="Change language / Cambiar idioma">English</button>
+  </header>
+
+  <!-- ESPAÑOL -->
+  <section data-lang="es">
+    <h1>Descarga tu música en la mejor calidad</h1>
+    <p class="lead">TIDAL, Qobuz, Deezer y Apple Music en FLAC. Pegas un enlace y el programa busca la mejor versión en tus servicios.
+      Funciona en Windows, Mac y Linux, y se usa desde el navegador.</p>
+    <a class="download" href="https://github.com/np3ir/orpheusdl/releases/latest/download/elvigilante-aio.zip">Descargar (zip)</a>
+    <p class="note">Gratis. Usa tus propias cuentas: necesitas una suscripción activa en cada servicio.</p>
+
+    <h2>Cómo empezar</h2>
+    <ol class="steps">
+      <li>Instala <a href="https://www.docker.com/products/docker-desktop/">Docker Desktop</a> (gratis), ábrelo y espera a que diga <em>Running</em>.</li>
+      <li>Descomprime el zip en una carpeta que no vayas a borrar.</li>
+      <li>Windows: doble clic en <code>Iniciar.bat</code>. Mac/Linux: en una Terminal, <code>./iniciar.sh</code>.</li>
+      <li>Elige la carpeta de tu música. Se abre la página del programa en tu navegador.</li>
+      <li>En <strong>Cuentas</strong> conecta tus servicios. Luego, en <strong>Inicio</strong>, pega un enlace y pulsa <strong>Descargar</strong>.</li>
+    </ol>
+
+    <div class="card">
+      <strong>Apple Music (opcional)</strong><br>
+      Necesitas tu propio archivo de Apple Music para Android, versión <strong>3.6.0-beta-1109</strong> (<code>.apkm</code>).
+      El programa no trae nada de Apple.
+    </div>
+    <div class="card warn">
+      Para actualizar, vuelve a abrir <code>Iniciar</code>: tus cuentas se conservan.
+      Nunca uses <code>docker compose down -v</code>, porque borra tus cuentas.
+    </div>
+    <p><a href="https://github.com/np3ir/orpheusdl/blob/aio/docs/AIO_GUIDE.md">Guía completa y problemas frecuentes</a></p>
+  </section>
+
+  <!-- ENGLISH -->
+  <section data-lang="en">
+    <h1>Download your music in the best quality</h1>
+    <p class="lead">TIDAL, Qobuz, Deezer and Apple Music in FLAC. Paste a link and the program finds the best version on your services.
+      Works on Windows, Mac and Linux, and you use it from your browser.</p>
+    <a class="download" href="https://github.com/np3ir/orpheusdl/releases/latest/download/elvigilante-aio.zip">Download (zip)</a>
+    <p class="note">Free. Use your own accounts: you need an active subscription on each service.</p>
+
+    <h2>Getting started</h2>
+    <ol class="steps">
+      <li>Install <a href="https://www.docker.com/products/docker-desktop/">Docker Desktop</a> (free), open it and wait for <em>Running</em>.</li>
+      <li>Unzip the file into a folder you will keep.</li>
+      <li>Windows: double-click <code>Iniciar.bat</code>. Mac/Linux: in a Terminal, <code>./iniciar.sh</code>.</li>
+      <li>Choose your music folder. The program's page opens in your browser.</li>
+      <li>Connect your services under <strong>Accounts</strong>. Then on <strong>Home</strong>, paste a link and press <strong>Download</strong>.</li>
+    </ol>
+
+    <div class="card">
+      <strong>Apple Music (optional)</strong><br>
+      You need your own copy of Apple Music for Android, version <strong>3.6.0-beta-1109</strong> (<code>.apkm</code>).
+      The program contains nothing from Apple.
+    </div>
+    <div class="card warn">
+      To update, open <code>Iniciar</code> again: your accounts are kept.
+      Never run <code>docker compose down -v</code>, because it deletes your accounts.
+    </div>
+    <p><a href="https://github.com/np3ir/orpheusdl/blob/aio/docs/AIO_GUIDE.md#english">Full guide and common problems</a></p>
+  </section>
+</main>
+<script>
+  (function () {
+    var html = document.documentElement, btn = document.getElementById('lang');
+    function set(l) { html.lang = l; btn.textContent = l === 'es' ? 'English' : 'Español'; try { localStorage.setItem('aio-lang', l); } catch (e) {} }
+    var saved = null; try { saved = localStorage.getItem('aio-lang'); } catch (e) {}
+    set(saved || ((navigator.language || 'es').slice(0, 2) === 'es' ? 'es' : 'en'));
+    btn.addEventListener('click', function () { set(html.lang === 'es' ? 'en' : 'es'); });
+  })();
+</script>
+</body>
+</html>
