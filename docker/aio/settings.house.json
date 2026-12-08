@@ -1,0 +1,113 @@
+{
+    "global": {
+        "formatting": {
+            "discography_format": "({release_year}) {name}",
+            "album_format": "{artist_initials}/{album_artist}/({release_year}) {name}",
+            "playlist_format": "",
+            "track_filename_format": "{disc_number}-{track_number}. {name}{explicit}",
+            "playlist_track_filename_format": "{artist_initials}/{album_artist}/({release_year}) {album}/{disc_number}-{track_number}. {name}{explicit}",
+            "single_full_path_format": "{artist_initials}/{album_artist}/({release_year}) {album}/{disc_number}-{track_number}. {name}{explicit}",
+            "metadata_separator": " ／ ",
+            "filename_separator": "",
+            "split_metadata": false,
+            "enable_zfill": true,
+            "force_album_format": true,
+            "use_album_artist_for_discography": true,
+            "use_playlist_position": false,
+            "use_album_position": false,
+            "isrc_fallback": false,
+            "spotify_metadata_only": true
+        },
+        "codecs": {
+            "flac_only": true,
+            "proprietary_codecs": false,
+            "spatial_codecs": false,
+            "include_dolby_atmos": false
+        },
+        "artist_downloading": {
+            "return_credited_albums": false,
+            "separate_tracks_skip_downloaded": true,
+            "prefer_highest_quality_edition": false,
+            "merge_same_name_albums": false,
+            "explicit_content": "both"
+        },
+        "covers": {
+            "embed_cover": true,
+            "main_compression": "high",
+            "main_resolution": 1400,
+            "save_original_cover_size": false,
+            "save_external": false,
+            "external_format": "png",
+            "external_compression": "low",
+            "external_resolution": 3000,
+            "save_animated_cover": false
+        },
+        "lyrics": {
+            "embed_lyrics": false,
+            "embed_synced_lyrics": false,
+            "save_synced_lyrics": false
+        },
+        "playlist": {
+            "save_m3u": false,
+            "paths_m3u": "absolute",
+            "extended_m3u": true,
+            "group_by_album": false,
+            "m3u_only": false,
+            "sync": false,
+            "sync_remove_orphaned": false
+        },
+        "codec_conversion": {
+            "codec_conversions": {
+                "alac": "flac",
+                "wav": "flac",
+                "vorbis": "vorbis"
+            },
+            "conversion_flags": {
+                "flac": {
+                    "compression_level": "5"
+                },
+                "mp3": {
+                    "qscale:a": "0"
+                },
+                "aac": {
+                    "audio_bitrate": "256k"
+                }
+            },
+            "conversion_keep_original": false,
+            "ffmpeg_path": "ffmpeg",
+            "enable_undesirable_conversions": false
+        },
+        "general": {
+            "download_quality": "LOSSLESS",
+            "search_limit": 10,
+            "disabled_search_platforms": [],
+            "concurrent_downloads": 1,
+            "progress_bar": false,
+            "throttle_batch_size": 0,
+            "throttle_pause_seconds": 90,
+            "create_platform_folder": false,
+            "disable_subscription_checks": false,
+            "ignore_existing_files": true,
+            "reverify_existing_files": false,
+            "isrc_library_dedup": true,
+            "isrc_library_upgrade": true,
+            "genre_fallback": true,
+            "genre_qobuz": true,
+            "genre_spotify": false,
+            "stage_network_downloads": true
+        },
+        "artist_best_quality": {
+            "default_quality": "best",
+            "prefer_order": [
+                "qobuz",
+                "tidal",
+                "deezer"
+            ],
+            "disabled_services": [],
+            "dedup_with_library": true,
+            "credited_albums": false,
+            "own_albums_only": false,
+            "verify_hires": false
+        }
+    }
+}

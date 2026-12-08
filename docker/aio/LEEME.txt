@@ -1,0 +1,37 @@
+El Vigilante - Descargas (elvigilante-aio)
+==========================================
+
+ESPAÑOL
+
+1. Instala Docker Desktop (gratis): https://www.docker.com/products/docker-desktop/
+   Ábrelo una vez y espera a que diga "Running".
+2. Abre el programa:
+   - Windows: doble clic en Iniciar.bat
+   - Mac / Linux: abre una Terminal en esta carpeta y escribe ./iniciar.sh
+3. La primera vez te pide la carpeta de tu música. Ahí se guardan las canciones.
+4. Se abre la página http://localhost:8765 en tu navegador. Esa página es el programa:
+   - "Cuentas": pon TUS cuentas (TIDAL, Qobuz, Deezer). Nunca se usan cuentas de otra persona.
+   - "Apple Music": sube TU archivo .apkm de Apple Music para Android, versión 1109, y entra con tu cuenta.
+   - "Inicio": pega un enlace (artista, álbum, playlist o canción) y pulsa Descargar.
+5. Para actualizar: vuelve a abrir Iniciar.bat / iniciar.sh. Busca la versión nueva solo.
+
+IMPORTANTE: tus cuentas se guardan dentro de Docker. Nunca uses "docker compose down -v":
+borra las cuentas y la sesión de Apple. Para parar el programa usa "docker compose stop".
+
+
+ENGLISH
+
+1. Install Docker Desktop (free): https://www.docker.com/products/docker-desktop/
+   Open it once and wait until it says "Running".
+2. Start the program:
+   - Windows: double-click Iniciar.bat
+   - Mac / Linux: open a Terminal in this folder and type ./iniciar.sh
+3. The first time it asks for your music folder. Songs are saved there.
+4. The page http://localhost:8765 opens in your browser. That page is the program:
+   - "Accounts": enter YOUR accounts (TIDAL, Qobuz, Deezer). Nobody else's accounts are ever used.
+   - "Apple Music": upload YOUR Apple Music for Android .apkm file, version 1109, and sign in.
+   - "Home": paste a link (artist, album, playlist or song) and press Download.
+5. To update: open Iniciar.bat / iniciar.sh again. It checks for a new version by itself.
+
+IMPORTANT: your accounts are kept inside Docker. Never run "docker compose down -v":
+it deletes your accounts and the Apple session. To stop the program use "docker compose stop".

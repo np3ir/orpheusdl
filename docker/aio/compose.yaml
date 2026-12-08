@@ -1,0 +1,29 @@
+# elvigilante-aio — the best FLAC from TIDAL, Qobuz, Deezer and Apple Music with
+# YOUR OWN accounts. Start it with Iniciar.bat (Windows) or iniciar.sh (Mac/Linux).
+# Updating: docker compose pull && docker compose up -d   (your accounts are kept).
+# NEVER use "docker compose down -v": it deletes your accounts and Apple session.
+name: elvigilante-aio
+services:
+  aio:
+    image: ${AIO_IMAGE:-ghcr.io/np3ir/elvigilante-aio:latest}
+    restart: unless-stopped
+    init: true
+    # The page is only reachable from this computer.
+    ports:
+      - "127.0.0.1:${AIO_PORT:-8765}:8765"
+    volumes:
+      - config:/data/config
+      - apple:/data/apple
+      - "${MUSIC_DIR:?Set MUSIC_DIR in .env (Iniciar.bat does it for you)}:/music"
+    # Apple Music's Wrapper-v2 runs its worker in a small sandbox (namespaces + chroot).
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_ADMIN
+      - SYS_CHROOT
+    security_opt:
+      - apparmor:unconfined
+    stop_grace_period: 20s
+volumes:
+  config:
+  apple:

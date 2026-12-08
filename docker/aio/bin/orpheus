@@ -1,0 +1,2 @@
+#!/bin/sh
+cd /app && exec /app/.venv/bin/python -u /app/orpheus.py "$@"

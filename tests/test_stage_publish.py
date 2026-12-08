@@ -1,4 +1,5 @@
 import os
+import sys
 
 import pytest
 
@@ -29,6 +30,7 @@ def test_resolve_stage_dir_rules(tmp_path):
     assert forced == str(tmp_path / 'x')                                                      # explicit dir forces it
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows paths (UNC, drive letters)')
 def test_is_network_path_unc_and_local():
     bs = chr(92)
     assert sp.is_network_path(bs * 2 + 'nas' + bs + 'music' + bs + 'a')
@@ -152,6 +154,7 @@ def test_pid_alive():
     assert not sp.pid_alive(999999999) and not sp.pid_alive('x') and not sp.pid_alive(0)
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows paths (UNC, drive letters)')
 def test_name_budget_uses_the_library_path_not_the_staging_path(monkeypatch):
     from types import SimpleNamespace
     from orpheus.music_downloader import Downloader as Downloader

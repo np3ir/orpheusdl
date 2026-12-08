@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ t('apple_title') }}</h1>
+<p class="intro">{{ t('apple_intro') }}</p>
+<p>{{ t('status_label') }}: <span class="badge" id="apple-status"></span></p>
+
+<form id="apk-form" class="card">
+  <h2>{{ t('apple_step1') }}</h2>
+  <label>{{ t('apple_file') }} <input name="file" type="file" accept=".apkm,.apk" required></label>
+  <button type="submit">{{ t('upload_button') }}</button>
+  <p class="msg" role="status"></p>
+</form>
+
+<form id="apple-login" class="card">
+  <h2>{{ t('apple_step2') }}</h2>
+  <label>{{ t('apple_id') }} <input name="apple_id" type="email" autocomplete="off" required></label>
+  <label>{{ t('password') }} <input name="password" type="password" autocomplete="off" required></label>
+  <button type="submit">{{ t('login_button') }}</button>
+  <p class="msg" role="status"></p>
+</form>
+
+<form id="apple-code" class="card" hidden>
+  <label>{{ t('code_label') }} <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+  <button type="submit">{{ t('code_button') }}</button>
+  <p class="msg" role="status"></p>
+</form>
+<p class="small">{{ t('apple_expired_note') }}</p>
+{% endblock %}

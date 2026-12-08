@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ t('home_title') }}</h1>
+<p class="intro">{{ t('home_intro') }}</p>
+{% if not any_account %}
+<p class="notice">{{ t('setup_needed') }} <a href="/cuentas?lang={{ lang }}">{{ t('setup_link') }}</a></p>
+{% endif %}
+<form id="job-form" class="card">
+  <label for="url">{{ t('link_label') }}</label>
+  <input id="url" name="url" type="url" required placeholder="{{ t('link_placeholder') }}" autocomplete="off">
+  <label for="quality">{{ t('quality_label') }}</label>
+  <select id="quality" name="quality">
+    <option value="best" {% if quality == 'best' %}selected{% endif %}>{{ t('q_best') }}</option>
+    <option value="hires" {% if quality == 'hires' %}selected{% endif %}>{{ t('q_hires') }}</option>
+    <option value="lossless" {% if quality == 'lossless' %}selected{% endif %}>{{ t('q_lossless') }}</option>
+  </select>
+  <button type="submit">{{ t('download_button') }}</button>
+  <p class="msg" id="job-msg" role="status"></p>
+</form>
+<p class="small">{{ t('music_folder_note') }}</p>
+<h2>{{ t('queue_title') }}</h2>
+<p class="notice" id="preparing" hidden>{{ t('preparing') }}</p>
+<ul id="jobs" class="jobs"><li class="empty">{{ t('queue_empty') }}</li></ul>
+{% endblock %}
