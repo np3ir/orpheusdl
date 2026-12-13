@@ -3032,6 +3032,20 @@ class Downloader:
         except Exception:
             return self.service_name or ''
 
+    def _count_track_failure(self, reason, track_info=None):
+        """Count one track that was not downloaded for the end-of-run summary
+        (not-streamable apart from other failures). Every failure returned by
+        download_track passes here once, next to its error.txt line."""
+        album_id = getattr(track_info, 'album_id', None)
+        if 'is not streamable' in str(reason):
+            self.track_not_streamable_count += 1
+            if album_id:
+                self.tracks_not_streamable.append(album_id)
+        else:
+            self.track_download_failed_count += 1
+            if album_id:
+                self.albums_with_failed_tracks.append(album_id)
+
     def print_download_summary(self):
         """PR #2: print an end-of-run summary of counts and failed albums."""
         minutes = int(self.total_download_time // 60)
@@ -5219,6 +5233,7 @@ class Downloader:
                     reason = "Not available (unstreamable, removed, or region-locked)"
                 if not reason:
                     reason = "Download failed"
+                self._count_track_failure(reason, track_info)
                 self._log_track_download_error(
                     reason=reason,
                     track_id=display_track_id,
@@ -5300,16 +5315,6 @@ class Downloader:
                     track_info.name = _clean_track_title_for_artists(
                         track_info.name, track_info.artists
                     )
-
-                # PR #2: count failed tracks (not-streamable vs other failures).
-                # Printing/failing is handled by the existing error checks below.
-                if track_info.error:
-                    if "is not streamable" in track_info.error:
-                        self.track_not_streamable_count += 1
-                        self.tracks_not_streamable.append(track_info.album_id)
-                    else:
-                        self.track_download_failed_count += 1
-                        self.albums_with_failed_tracks.append(track_info.album_id)
 
                 # If we got track info, break out of retry loop
                 if track_info is not None:

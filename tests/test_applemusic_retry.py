@@ -48,26 +48,35 @@ def test_failed_isrc_batch_does_not_lose_the_others(monkeypatch):
     assert api.isrc_failed == set(isrcs[:25])
 
 
-def test_lost_session_is_restored_once(monkeypatch):
-    api = am.AppleMusicApi('http://127.0.0.1:8080', storefront='us')
-    monkeypatch.setattr(api, 'ensure_wrapper', lambda: None)
-    state = {'restored': False, 'posts': 0}
+def test_headers_come_from_gamdl_saved_login(monkeypatch, tmp_path):
+    monkeypatch.setattr(am, '_LOCK_PATH', str(tmp_path / 'gamdl.lock'))
+    monkeypatch.setattr(am, '_lock', None)
 
-    def get(url, **k):
-        assert url.endswith('/session/credentials')
-        if not state['restored']:
-            return _R(403)
-        return _R(200, {'dev_token': 'd', 'music_user_token': 'm'})
+    async def tokens(path):
+        return 'dev', 'mut'
+    monkeypatch.setattr(am, '_saved_login_tokens', tokens)
+    h = am.AppleMusicApi(storefront='us').headers()
+    assert h['Authorization'] == 'Bearer dev' and h['Media-User-Token'] == 'mut'
 
-    def post(url, **k):
-        assert url.endswith('/session/restore')
-        state['posts'] += 1
-        state['restored'] = True
-        return _R(200)
 
-    monkeypatch.setattr(api.http, 'get', get)
-    monkeypatch.setattr(api.http, 'post', post)
-    assert api.headers()['Media-User-Token'] == 'm' and state['posts'] == 1
+def test_refused_login_fails_fast_once_per_run(monkeypatch, tmp_path):
+    """A refused login (HTTP 401) is an auth error, raised once and then reused,
+    so a big batch does not retry the login for every track."""
+    from utils.exceptions import AuthenticationError
+    monkeypatch.setattr(am, '_LOCK_PATH', str(tmp_path / 'gamdl.lock'))
+    monkeypatch.setattr(am, '_lock', None)
+    calls = []
+
+    async def tokens(path):
+        calls.append(path)
+        raise RuntimeError('Store returned HTTP 401')
+    monkeypatch.setattr(am, '_saved_login_tokens', tokens)
+    api = am.AppleMusicApi(storefront='us')
+    for _ in range(2):
+        with pytest.raises(AuthenticationError) as e:
+            api.headers()
+        assert 'gamdl auth --sign-in-again' in str(e.value)
+    assert len(calls) == 1
 
 
 def test_downloads_are_paced(monkeypatch, tmp_path):
