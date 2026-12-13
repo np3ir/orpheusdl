@@ -2307,7 +2307,10 @@ def main():
     # Only real download services (qobuz/tidal/deezer) join the candidate pool.
     # A Spotify source is metadata-only: it supplies ISRCs, never FLAC. An Apple
     # source is already active and keeps its place (last): it still loses ties.
-    if src_service in ALL_SERVICES and src_service not in active:
+    # A service in disabled_services (cancelled subscription) stays a reader only:
+    # its link still lists the tracks, but nothing is downloaded from it.
+    off = {str(s).strip().lower() for s in (cfg.get('disabled_services') or [])}
+    if src_service in ALL_SERVICES and src_service not in active and src_service not in off:
         active = [src_service] + active
         prefer = [src_service] + [s for s in prefer if s != src_service]
     log(f'Source: {src_service} {mtype} {mid}')
