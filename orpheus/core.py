@@ -164,6 +164,7 @@ class Orpheus:
                 "default_quality": "best",
                 "prefer_order": ["qobuz", "tidal", "deezer"],
                 "disabled_services": [],
+                "search_only_services": [],
                 "dedup_with_library": True,
                 "library_root": "",
                 "credited_albums": False,
