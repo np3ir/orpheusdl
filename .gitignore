@@ -26,3 +26,4 @@ PROJECT_CONTEXT.md
 # nightly library job: machine-specific settings
 tools/nas_library/nightly_config.json
 tools/nas_library/reports/
+not_downloadable.tsv

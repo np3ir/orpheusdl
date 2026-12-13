@@ -118,6 +118,23 @@ def test_disabled_service_is_never_used():
     assert out['prefer_order'] == ['tidal', 'deezer', 'applemusic']
 
 
+def test_search_only_service_is_searched_but_never_downloaded_from():
+    out = cfg(prefer_order=['qobuz', 'tidal', 'applemusic', 'deezer'],
+              search_only_services=['Qobuz', 'deezer'])
+    assert out['prefer_order'] == ['tidal', 'applemusic']
+    assert out['search_only_services'] == ['qobuz', 'deezer']
+
+
+def test_disabled_wins_over_search_only():
+    out = cfg(disabled_services=['qobuz'], search_only_services=['qobuz', 'deezer'])
+    assert 'qobuz' not in out['prefer_order'] + out['search_only_services']
+
+
+def test_search_only_on_every_service_is_refused():
+    with pytest.raises(SystemExit):
+        cfg(search_only_services=list(abq.ALL_SERVICES))
+
+
 def test_disabling_every_service_is_refused():
     with pytest.raises(SystemExit):
         cfg(disabled_services=list(abq.ALL_SERVICES))

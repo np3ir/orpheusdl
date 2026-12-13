@@ -174,8 +174,14 @@ def abq_config(settings):
     # services switched off on purpose (suspended account...): never contacted at all
     off = {str(s).strip().lower() for s in (cfg.get('disabled_services') or [])}
     order = [s for s in order if s not in off]
+    # search-only services (download subscription cancelled): their catalogues are still
+    # searched and joined to the list, but every song is downloaded from the others
+    search = {str(s).strip().lower() for s in (cfg.get('search_only_services') or [])}
+    cfg['search_only_services'] = [s for s in order if s in search]
+    order = [s for s in order if s not in search]
     if not order:
-        raise SystemExit('disabled_services leaves no service to use; edit it in settings.json.')
+        raise SystemExit('disabled_services/search_only_services leave no service to download from; '
+                         'edit them in settings.json.')
     cfg['prefer_order'] = order
     return cfg
 
@@ -2220,7 +2226,7 @@ def main():
         prefer = chosen + [s for s in prefer if s not in chosen]
         active = chosen
     else:
-        active = list(prefer)
+        active = list(prefer) + cfg['search_only_services']   # searched, never downloaded from
 
     credited = cfg['credited_albums'] if args.credited is None else args.credited
     own_albums = cfg['own_albums_only'] if args.own_albums_only is None else args.own_albums_only
@@ -2312,7 +2318,8 @@ def main():
     off = {str(s).strip().lower() for s in (cfg.get('disabled_services') or [])}
     if src_service in ALL_SERVICES and src_service not in active and src_service not in off:
         active = [src_service] + active
-        prefer = [src_service] + [s for s in prefer if s != src_service]
+        if src_service not in cfg['search_only_services']:
+            prefer = [src_service] + [s for s in prefer if s != src_service]
     log(f'Source: {src_service} {mtype} {mid}')
     log(f'Target quality: {target} (download @ {dlq}); services: {", ".join(active)}; '
         f'{"credited=" + str(credited) + "; " if mtype == "artist" else ""}'
@@ -2430,10 +2437,18 @@ def main():
         plan = []  # (isrc, ordered_services)
         no_source = 0
         upgrades = 0
+        only_search = []  # (isrc, cands): found only on search-only services, never downloaded
         for isrc, cands in union.items():
             order = choose_service(cands, target, prefer)
             if not order:
                 no_source += 1
+                if any(s in cands for s in cfg['search_only_services']):
+                    try:
+                        if idx is not None and idx.candidates(isrc):
+                            continue          # already in the library: nothing to report
+                    except Exception:
+                        pass
+                    only_search.append((isrc, cands))
                 continue
             if args.exact and target == 'hires' and cands[order[0]][1] < 24:
                 continue  # exact hi-res requested, none available
@@ -2458,6 +2473,20 @@ def main():
         log(f'\nTo download: {len(plan)}{f" (quality upgrades: {upgrades})" if upgrades else ""}   |   '
             f'already in library: {skipped_have}   |   '
             f'no FLAC source: {no_source}')
+        if only_search:
+            log(f'  found only on {"/".join(cfg["search_only_services"])} (not downloaded from there): '
+                f'{len(only_search)}')
+            report = os.path.join(SCRIPT_DIR, 'not_downloadable.tsv')
+            log(f'  (also saved to {report})')
+            stamp = time.strftime('%Y-%m-%d %H:%M')
+            with open(report, 'a', encoding='utf-8') as rep:
+                for isrc, cands in only_search:
+                    for svc in cfg['search_only_services']:
+                        if svc in cands:
+                            tid, bd, sr = cands[svc]
+                            log(f'    {isrc}  {svc} {bd}bit/{sr}kHz  {track_url(svc, tid)}')
+                            rep.write(f'{stamp}\t{link}\t{isrc}\t{svc}\t{bd}bit/{sr}kHz\t'
+                                      f'{track_url(svc, tid)}\n')
 
         # winners by primary service/quality
         primary_counts = {}
