@@ -44,6 +44,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 import unicodedata
 from urllib.parse import urlencode, urlparse
 
@@ -166,6 +167,7 @@ def abq_config(settings):
     cfg.setdefault('credited_albums', False)
     cfg.setdefault('own_albums_only', False)
     cfg.setdefault('verify_hires', False)
+    cfg.setdefault('alternate_ties', False)
     # keep only known services, preserve order, append any missing
     order = [s for s in cfg['prefer_order'] if s in ALL_SERVICES]
     for s in ALL_SERVICES:
@@ -1940,9 +1942,15 @@ def offers_upgrade(have, cand):
     return offer[1] > 0 and offer[2] > 0 and offer > tuple(have.rank[:3])
 
 
-def choose_service(cands, target, prefer):
+def choose_service(cands, target, prefer, spread=None):
     """cands: {service: (id, bd, sr)}. Return an ORDERED list of services to try
-    (best first) for this ISRC given the target quality."""
+    (best first) for this ISRC given the target quality.
+    spread (the ISRC, setting alternate_ties): equal-quality ties go to a service
+    picked from the ISRC instead of always the first of prefer, so downloads are
+    split between the accounts (same choice for the same song in every run)."""
+    if spread and len(prefer) > 1:
+        k = zlib.crc32(spread.encode('utf-8')) % len(prefer)
+        prefer = prefer[k:] + prefer[:k]
     present = [s for s in prefer if s in cands]
     if not present:
         return []
@@ -2439,7 +2447,7 @@ def main():
         upgrades = 0
         only_search = []  # (isrc, cands): found only on search-only services, never downloaded
         for isrc, cands in union.items():
-            order = choose_service(cands, target, prefer)
+            order = choose_service(cands, target, prefer, isrc if cfg['alternate_ties'] else None)
             if not order:
                 no_source += 1
                 if any(s in cands for s in cfg['search_only_services']):

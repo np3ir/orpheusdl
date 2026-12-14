@@ -50,6 +50,7 @@ The file has two big parts: **`global`** (how the program behaves) and
 |---|---|
 | `default_quality` | Quality used when you don't pass `-q`: `best`, `hires`/`24`, or `lossless`/`16`. |
 | `disabled_services` | Services never downloaded from, e.g. `["qobuz"]` after cancelling a subscription. A link of such a service is still read (track list, ISRCs) and its songs come from the other services. `prefer_order` alone cannot do this: missing services are appended to it. Default `[]`. |
+| `alternate_ties` | `true`: when services tie on quality, each song goes to one of them picked from its ISRC (about half each, same choice every run) instead of always the first of `prefer_order`, so no single account carries every download. Default `false`. |
 | `search_only_services` | Services searched but never downloaded from, e.g. `["qobuz","deezer"]` after cancelling their subscriptions: their catalogues still add songs to the list, each song comes from the other services, and songs found only there are listed at the end of the run and in `not_downloadable.tsv`. Default `[]`. |
 | `prefer_order` | Which service wins when quality ties (list, e.g. `["qobuz","tidal","deezer"]`). |
 | `dedup_with_library` | Skip songs you already own (by ISRC). |
@@ -252,6 +253,7 @@ Para rellenar el género de lo que **ya tienes**: `python genre_backfill.py --di
 |---|---|
 | `default_quality` | Calidad cuando no pasas `-q`: `best`, `hires`/`24` o `lossless`/`16`. |
 | `disabled_services` | Servicios de los que nunca se descarga, p. ej. `["qobuz"]` tras cancelar la suscripción. Un enlace de ese servicio se sigue leyendo (lista de canciones, ISRC) y sus canciones se bajan de los demás servicios. `prefer_order` por sí sola no lo logra: los servicios que faltan se le añaden. Por defecto `[]`. |
+| `alternate_ties` | `true`: cuando los servicios empatan en calidad, cada canción va a uno de ellos elegido por su ISRC (más o menos la mitad cada uno, siempre el mismo para la misma canción) en vez de siempre el primero de `prefer_order`, para que una sola cuenta no cargue con todas las descargas. Por defecto `false`. |
 | `search_only_services` | Servicios en los que se busca pero de los que nunca se descarga, p. ej. `["qobuz","deezer"]` tras cancelar sus suscripciones: sus catálogos siguen añadiendo canciones a la lista, cada canción se baja de los demás servicios, y las que solo están ahí se listan al final y en `not_downloadable.tsv`. Por defecto `[]`. |
 | `prefer_order` | Qué servicio gana cuando hay empate de calidad (lista, p. ej. `["qobuz","tidal","deezer"]`). |
 | `dedup_with_library` | Saltar canciones que ya tienes (por ISRC). |

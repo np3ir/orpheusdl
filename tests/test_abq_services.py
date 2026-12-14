@@ -56,6 +56,18 @@ def test_apple_loses_quality_tie_and_wins_when_strictly_better():
     assert abq.choose_service(better, 'lossless', prefer)[0] == 'qobuz'
 
 
+def test_alternate_ties_splits_ties_but_never_beats_quality():
+    prefer = ['tidal', 'applemusic']
+    tie = {'tidal': ('1', 24, 48.0), 'applemusic': ('9', 24, 48.0)}
+    better = {'tidal': ('1', 24, 96.0), 'applemusic': ('9', 24, 48.0)}
+    isrcs = [f'USAAA26{n:05d}' for n in range(200)]
+    winners = [abq.choose_service(tie, 'best', prefer, i)[0] for i in isrcs]
+    assert 60 < winners.count('applemusic') < 140                       # roughly half each
+    assert winners == [abq.choose_service(tie, 'best', prefer, i)[0] for i in isrcs]   # stable
+    assert all(abq.choose_service(better, 'best', prefer, i)[0] == 'tidal' for i in isrcs)
+    assert abq.choose_service(tie, 'best', prefer)[0] == 'tidal'          # off: first of prefer
+
+
 def test_apple_probe_keeps_best_lossless_edition(apple):
     core = apple(_FakeApple({'X': [{'id': 1, 'q': (16, 44.1)}, {'id': 2, 'q': (24, 96.0)}],
                              'Y': [{'id': 3, 'q': None}]}))
