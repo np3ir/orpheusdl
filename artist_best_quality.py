@@ -1947,20 +1947,23 @@ def choose_service(cands, target, prefer, spread=None):
     (best first) for this ISRC given the target quality.
     spread (the ISRC, setting alternate_ties): equal-quality ties go to a service
     picked from the ISRC instead of always the first of prefer, so downloads are
-    split between the accounts (same choice for the same song in every run)."""
-    if spread and len(prefer) > 1:
-        k = zlib.crc32(spread.encode('utf-8')) % len(prefer)
-        prefer = prefer[k:] + prefer[:k]
+    split evenly between the services that tie (same choice for the same song in
+    every run)."""
     present = [s for s in prefer if s in cands]
     if not present:
         return []
     if target == 'lossless':
-        # 16-bit is the baseline everywhere a FLAC exists -> just preference order
-        return present
-    # best / hires -> rank by (bd, sr), tie-break by preference order
-    return sorted(present,
-                  key=lambda s: (cands[s][1], cands[s][2], -prefer.index(s)),
-                  reverse=True)
+        # 16-bit is the baseline everywhere a FLAC exists -> all tie, preference order
+        tied = len(present)
+    else:
+        # best / hires -> rank by (bd, sr), tie-break by preference order
+        present.sort(key=lambda s: (cands[s][1], cands[s][2]), reverse=True)
+        top = cands[present[0]][1:3]
+        tied = sum(1 for s in present if cands[s][1:3] == top)
+    if spread and tied > 1:
+        k = zlib.crc32(spread.encode('utf-8')) % tied
+        present = present[k:tied] + present[:k] + present[tied:]
+    return present
 
 
 # --------------------------------------------------------------------------- #

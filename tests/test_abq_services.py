@@ -68,6 +68,26 @@ def test_alternate_ties_splits_ties_but_never_beats_quality():
     assert abq.choose_service(tie, 'best', prefer)[0] == 'tidal'          # off: first of prefer
 
 
+def test_alternate_ties_split_evenly_among_only_the_tied_services():
+    prefer = ['tidal', 'applemusic', 'qobuz', 'deezer']
+    isrcs = [f'USAAA26{n:05d}' for n in range(400)]
+    # tidal and deezer tie at the top, apple lower, qobuz lacks it
+    cands = {'tidal': ('1', 16, 44.1), 'applemusic': ('2', 16, 44.1), 'deezer': ('4', 16, 44.1)}
+    cands['applemusic'] = ('2', 16, 32.0)
+    orders = [abq.choose_service(cands, 'best', prefer, i) for i in isrcs]
+    winners = [o[0] for o in orders]
+    assert set(winners) == {'tidal', 'deezer'}
+    assert 140 < winners.count('deezer') < 260                           # ~half, not 3/4
+    assert all(o[-1] == 'applemusic' for o in orders)                    # worse stays last
+    # all four tie -> ~a quarter each
+    four = {s: (s, 24, 48.0) for s in prefer}
+    w4 = [abq.choose_service(four, 'best', prefer, i)[0] for i in isrcs]
+    assert all(60 < w4.count(s) < 140 for s in prefer)
+    # lossless target: every FLAC ties
+    wl = [abq.choose_service(cands, 'lossless', prefer, i)[0] for i in isrcs]
+    assert all(80 < wl.count(s) < 190 for s in ('tidal', 'applemusic', 'deezer'))
+
+
 def test_apple_probe_keeps_best_lossless_edition(apple):
     core = apple(_FakeApple({'X': [{'id': 1, 'q': (16, 44.1)}, {'id': 2, 'q': (24, 96.0)}],
                              'Y': [{'id': 3, 'q': None}]}))
