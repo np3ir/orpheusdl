@@ -1,5 +1,8 @@
 from utils.audio_policy import flac_only
+from utils import lyrics_sidecar as ls
+from utils.stage_publish import LYRICS_PREFIX
 import logging, os
+from types import SimpleNamespace
 import sys
 import shutil
 import unicodedata
@@ -983,10 +986,38 @@ class Downloader:
             self._download_error_log_path = None
             self._download_error_log_context = None
 
+    def _lyrics_folder(self):
+        """artist_best_quality.lyrics_folder: when set, lyrics go there (same folder layout
+        as the library) and never next to the song -- a .lrc beside the audio makes DJ
+        software (VirtualDJ) treat the track as karaoke."""
+        return ((self.global_settings.get('artist_best_quality') or {}).get('lyrics_folder') or '').strip()
+
+    def _save_lyrics_sidecar(self, final_location, track_info):
+        """Synced lyrics -> <lyrics_folder>/<same path as in the library>.lrc, plain -> .txt.
+        When downloads are staged (ORPHEUS_DEDUP_ROOT) the file waits beside the staged song
+        under a temp name and the delivery (utils/stage_publish.py) moves it to the lyrics
+        folder under the song's final library path. Existing lyrics are left alone."""
+        try:
+            if os.environ.get('ORPHEUS_DEDUP_ROOT'):
+                folder, name = os.path.split(final_location)
+                base = os.path.join(folder, LYRICS_PREFIX + os.path.splitext(name)[0])
+            else:
+                base = ls.lyrics_base(final_location, self.path, self._lyrics_folder())
+            if not base or ls.has_lyrics(base):
+                return
+            text, ext = ls.pick([SimpleNamespace(synced=getattr(track_info, 'synced_lyrics', None),
+                                                 embedded=getattr(track_info, 'lyrics', None))])
+            if text:
+                ls.write(base, text, ext)
+        except Exception as e:
+            self._metadata_print(f'Could not save lyrics: {e}')
+
     def _fetch_metadata(self, track_info: TrackInfo):
         """Fetches lyrics and credits using either the main service or third-party modules."""
         # 1. Fetch Lyrics
-        if self.global_settings.get('lyrics', {}).get('embed_lyrics', True) or self.global_settings.get('lyrics', {}).get('save_synced_lyrics', True):
+        if (self.global_settings.get('lyrics', {}).get('embed_lyrics', True)
+                or self.global_settings.get('lyrics', {}).get('save_synced_lyrics', True)
+                or self._lyrics_folder()):
             lyrics_module = self.third_party_modules.get(ModuleModes.lyrics) or self.third_party_modules.get('lyrics', 'default') if self.third_party_modules else 'default'
             lyrics_service = self.service if lyrics_module == 'default' else self.loaded_modules.get(str(lyrics_module).lower())
             
@@ -5123,8 +5154,10 @@ class Downloader:
                 else:
                     pass  # Skip tagging for unsupported containers like WAV
             
-                # Save synced lyrics (or plain lyrics fallback) as .lrc if enabled
-                if self.global_settings.get('lyrics', {}).get('save_synced_lyrics', True):
+                # Lyrics folder outside the library (lyrics_folder) replaces the .lrc next to the song
+                if self._lyrics_folder():
+                    self._save_lyrics_sidecar(final_location, track_info)
+                elif self.global_settings.get('lyrics', {}).get('save_synced_lyrics', True):
                     synced_lyrics = getattr(track_info, 'synced_lyrics', None)
                     # Fallback to plain lyrics if synced ones are missing, so the user gets a file as expected
                     lyrics_to_save = synced_lyrics or getattr(track_info, 'lyrics', None)
@@ -5948,8 +5981,10 @@ class Downloader:
                 else:
                     pass  # Skip tagging for unsupported containers like WAV
 
-                # Save synced lyrics (or plain lyrics fallback) as .lrc if enabled
-                if self.global_settings.get('lyrics', {}).get('save_synced_lyrics', True):
+                # Lyrics folder outside the library (lyrics_folder) replaces the .lrc next to the song
+                if self._lyrics_folder():
+                    self._save_lyrics_sidecar(final_location, track_info)
+                elif self.global_settings.get('lyrics', {}).get('save_synced_lyrics', True):
                     synced_lyrics = getattr(track_info, 'synced_lyrics', None)
                     # Fallback to plain lyrics if synced ones are missing, so the user gets a file as expected
                     lyrics_to_save = synced_lyrics or getattr(track_info, 'lyrics', None)

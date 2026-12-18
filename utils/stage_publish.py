@@ -72,6 +72,7 @@ def sweep_orphan_parts():
         if _remove_quietly(path, tries=1):
             _ORPHAN_PARTS.discard(path)
 TEMP_PREFIX = '.orpheus-'
+LYRICS_PREFIX = TEMP_PREFIX + 'lyrics-'     # staged lyrics, see staged_lyrics()
 PUB_PREFIX = '.orpheus-pub-'
 AUDIO_EXT = {'.flac', '.m4a', '.mp3', '.ogg', '.opus', '.wav', '.aac', '.alac'}
 
@@ -248,7 +249,7 @@ def _merge_error_log(src, dst, stats, log):
 
 
 def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_of=None, upgrade=False,
-                resolver=None):
+                resolver=None, lyrics_root=None):
     """Move every finished file under src_root into dst_root (same relative paths).
 
     Returns {'moved','reused','skipped','upgraded','failed':[(path, why)]}.
@@ -256,7 +257,11 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
     (or an earlier download) already put the same recording in the library, the staged copy is
     dropped instead of creating a numbered duplicate. Never overwrites, except with upgrade:
     a staged copy of strictly higher quality (measured on the real files) replaces the worse
-    copy of the same recording, and any other worse copies of it are deleted afterwards."""
+    copy of the same recording, and any other worse copies of it are deleted afterwards.
+
+    With lyrics_root, a song's staged lyrics (LYRICS_PREFIX + its name + .lrc/.txt, which
+    no delivery ever copies into the library) go to lyrics_root under the song's FINAL
+    library path (see utils/lyrics_sidecar.py)."""
     import contextlib
     copy = copy or copy_verified          # looked up per call, so it can be replaced
     evidence_of = evidence_of or _evidence
@@ -288,6 +293,7 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
             continue
         ev = evidence.get(src)
         outcome = None
+        delivered = None
         failure = None
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
@@ -310,6 +316,7 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
                     if os.path.exists(target):
                         if os.path.getsize(target) == os.path.getsize(src) and _sha256(target) == _sha256(src):
                             os.remove(src)                 # identical: reuse what is already there
+                            delivered = target
                             outcome = 'reused'
                             break
                         in_place = upgrading and _is_worse_copy(target, ev)
@@ -317,6 +324,7 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
                             target = _numbered(target)     # different content, same name
                         # else: verified copy + atomic rename replaces the worse file in place
                     final = copy(src, target)
+                    delivered = final
                     if ev:
                         try:
                             index.add(ev.isrc, final)
@@ -343,6 +351,8 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
             stats['failed'].append((src, str(failure)))
             log(f'  [stage] could not deliver {rel}: {failure} (kept in staging)')
             continue
+        if lyrics_root and os.path.splitext(src)[1].lower() in AUDIO_EXT:
+            _deliver_lyrics(src, delivered, dst_root, lyrics_root, log)
         if outcome in ('skipped', 'reused'):
             stats[outcome] += 1
             continue
@@ -358,6 +368,31 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
     return stats
 
 
+def staged_lyrics(song):
+    """Staged lyrics files of a staged song. Their names start with TEMP_PREFIX, so a
+    delivery never copies them into the library (older abq versions included) and the
+    run folder clean-up removes any left behind."""
+    folder, name = os.path.split(song)
+    stem = os.path.join(folder, LYRICS_PREFIX + os.path.splitext(name)[0])
+    return [stem + ext for ext in ('.lrc', '.txt') if os.path.exists(stem + ext)]
+
+
+def _deliver_lyrics(song, delivered, dst_root, lyrics_root, log):
+    """Move the staged lyrics of song to the lyrics folder under the path the song got in
+    the library (delivered=None: song dropped as a duplicate -> its lyrics go too).
+    Existing lyrics win."""
+    from utils import lyrics_sidecar as ls
+    base = delivered and ls.lyrics_base(delivered, dst_root, lyrics_root)
+    for f in staged_lyrics(song):
+        try:
+            if base and not ls.has_lyrics(base):
+                with open(f, encoding='utf-8') as fh:
+                    ls.write(base, fh.read(), os.path.splitext(f)[1].lower())
+            os.remove(f)
+        except OSError as e:
+            log(f'  [stage] could not move lyrics {os.path.basename(f)}: {e}')
+
+
 def _resolver(index, final_root, config_dir, log):
     """Folder matcher for delivery (existing artist/album folders), when the index can tell
     which songs each folder holds."""
@@ -365,6 +400,11 @@ def _resolver(index, final_root, config_dir, log):
         return None
     from utils.folder_match import FolderResolver, load_aliases
     return FolderResolver(final_root, index, load_aliases(config_dir), log)
+
+
+def _lyrics_root(config_dir):
+    from utils import lyrics_sidecar as ls
+    return ls.configured_folder(config_dir)
 
 
 def delivery_lock(staging_dir, final_root):
@@ -425,6 +465,7 @@ class Stage:
             with self._delivery_lock():
                 idx = self._open_index()
                 s = publish_dir(self.run_dir, self.final_root, idx, self.log, upgrade=self.upgrade,
+                                lyrics_root=_lyrics_root(self.config_dir),
                                 resolver=_resolver(idx, self.final_root, self.config_dir, self.log))
         except TimeoutError:
             # other abq instances kept the library busy: files stay staged for the next publish
@@ -510,6 +551,7 @@ def recover_leftovers(staging_dir, final_root, config_dir, log=print, open_index
                     cand.close()
             with delivery_lock(staging_dir, final_root):
                 s = publish_dir(run, final_root, idx, log, upgrade=upgrade,
+                                lyrics_root=_lyrics_root(config_dir),
                                 resolver=_resolver(idx, final_root, config_dir, log))
         finally:
             if idx is not None:

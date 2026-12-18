@@ -21,6 +21,16 @@ MISS_TTL = 30 * 24 * 3600
 MISS_FILE = 'lyrics_misses.json'
 
 
+def configured_folder(config_dir):
+    """artist_best_quality.lyrics_folder from <config_dir>/settings.json ('' = not set)."""
+    try:
+        with open(os.path.join(config_dir, 'settings.json'), encoding='utf-8') as f:
+            g = json.load(f).get('global') or {}
+        return ((g.get('artist_best_quality') or {}).get('lyrics_folder') or '').strip()
+    except (OSError, ValueError, AttributeError):
+        return ''
+
+
 def lyrics_base(song_path, library_root, lyrics_root):
     """Lyrics path WITHOUT extension for a library song, or None when the song is not
     under library_root (no place in the mirrored tree)."""

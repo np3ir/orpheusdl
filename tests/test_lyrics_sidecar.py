@@ -92,3 +92,76 @@ def test_save_lyrics_only_for_library_songs_missing_them(tmp_path, monkeypatch):
     assert '2' not in tidal.calls and '4' not in tidal.calls
     assert counts == {'.lrc': 2, '.txt': 0, 'none': 0, 'had': 1}
     assert not (lib / 'X').exists()                          # nothing next to the songs
+
+
+def test_staged_lyrics_go_to_the_lyrics_folder_never_into_the_library(tmp_path):
+    from utils import stage_publish as sp
+    stage, lib, lyr = tmp_path / 'stage', tmp_path / 'lib', tmp_path / 'Letras'
+    alb = stage / 'R' / 'RAYE' / 'Album'
+    alb.mkdir(parents=True)
+    (alb / '01 - a.flac').write_bytes(b'audio-a')
+    (alb / (sp.LYRICS_PREFIX + '01 - a.lrc')).write_text('[00:01.00]a\n', encoding='utf-8')
+    (alb / '02 - b.flac').write_bytes(b'audio-b')
+    (alb / (sp.LYRICS_PREFIX + '02 - b.txt')).write_text('b\n', encoding='utf-8')
+    st = sp.publish_dir(str(stage), str(lib), log=lambda *a: None, lyrics_root=str(lyr))
+    assert st['moved'] == 2 and not st['failed']
+    assert sorted(os.listdir(lib / 'R' / 'RAYE' / 'Album')) == ['01 - a.flac', '02 - b.flac']
+    assert sorted(os.listdir(lyr / 'R' / 'RAYE' / 'Album')) == ['01 - a.lrc', '02 - b.txt']
+    assert not any(p.is_file() for p in stage.rglob('*'))
+
+
+def test_staged_lyrics_follow_a_renamed_album_folder(tmp_path):
+    from utils import stage_publish as sp
+    stage, lib, lyr = tmp_path / 'stage', tmp_path / 'lib', tmp_path / 'Letras'
+    alb = stage / 'R' / 'Raye' / 'Album'
+    alb.mkdir(parents=True)
+    (alb / '01 - a.flac').write_bytes(b'audio-a')
+    (alb / (sp.LYRICS_PREFIX + '01 - a.lrc')).write_text('[00:01.00]a\n', encoding='utf-8')
+
+    class Resolver:                     # the library already spells the artist "RAYE"
+        def resolve(self, key, _songs):
+            return ('R', 'RAYE', key[2])
+    sp.publish_dir(str(stage), str(lib), log=lambda *a: None, lyrics_root=str(lyr), resolver=Resolver())
+    assert (lib / 'R' / 'RAYE' / 'Album' / '01 - a.flac').exists()
+    assert (lyr / 'R' / 'RAYE' / 'Album' / '01 - a.lrc').exists()
+
+
+def test_staged_lyrics_never_reach_the_library_without_lyrics_folder(tmp_path):
+    """Also what an older abq (no lyrics_root) does with them: they stay in staging."""
+    from utils import stage_publish as sp
+    stage, lib = tmp_path / 'stage', tmp_path / 'lib'
+    (stage / 'A').mkdir(parents=True)
+    (stage / 'A' / 'x.flac').write_bytes(b'x')
+    (stage / 'A' / (sp.LYRICS_PREFIX + 'x.lrc')).write_text('l\n', encoding='utf-8')
+    sp.publish_dir(str(stage), str(lib), log=lambda *a: None)
+    assert os.listdir(lib / 'A') == ['x.flac']
+
+
+def test_configured_folder_reads_settings(tmp_path):
+    assert ls.configured_folder(str(tmp_path)) == ''
+    (tmp_path / 'settings.json').write_text(
+        '{"global": {"artist_best_quality": {"lyrics_folder": " E:\\\\Letras "}}}', encoding='utf-8')
+    assert ls.configured_folder(str(tmp_path)) == 'E:\\Letras'
+
+
+def test_downloader_saves_lyrics_in_the_folder_or_beside_the_staged_song(tmp_path, monkeypatch):
+    from orpheus.music_downloader import Downloader
+    lib, lyr = tmp_path / 'lib', tmp_path / 'Letras'
+    d = Downloader.__new__(Downloader)
+    d.global_settings = {'artist_best_quality': {'lyrics_folder': str(lyr)}}
+    d.path = str(lib)
+    d._metadata_print = lambda *a, **k: None
+    song = lib / 'R' / 'RAYE' / 'Album' / '01 - a.flac'
+    monkeypatch.delenv('ORPHEUS_DEDUP_ROOT', raising=False)
+    d._save_lyrics_sidecar(str(song), L(synced_lyrics='[00:01.00]a', lyrics='a'))
+    assert (lyr / 'R' / 'RAYE' / 'Album' / '01 - a.lrc').read_text(encoding='utf-8') == '[00:01.00]a\n'
+    assert not (lib / 'R').exists()                                           # nothing beside the song
+    d._save_lyrics_sidecar(str(lib / 'B' / 'b.flac'), L(synced_lyrics=None, lyrics=None))
+    assert not (lyr / 'B').exists()                                           # no lyrics, no file
+
+    staged = tmp_path / 'stage' / 'R' / 'RAYE' / 'Album' / '02 - b.flac'
+    d.path = str(tmp_path / 'stage')
+    monkeypatch.setenv('ORPHEUS_DEDUP_ROOT', str(lib))
+    d._save_lyrics_sidecar(str(staged), L(synced_lyrics=None, lyrics='b'))
+    from utils.stage_publish import LYRICS_PREFIX
+    assert (staged.parent / (LYRICS_PREFIX + '02 - b.txt')).read_text(encoding='utf-8') == 'b\n'  # waits for delivery
