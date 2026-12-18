@@ -168,6 +168,7 @@ def abq_config(settings):
     cfg.setdefault('own_albums_only', False)
     cfg.setdefault('verify_hires', False)
     cfg.setdefault('alternate_ties', False)
+    cfg.setdefault('lyrics_folder', '')
     # keep only known services, preserve order, append any missing
     order = [s for s in cfg['prefer_order'] if s in ALL_SERVICES]
     for s in ALL_SERVICES:
@@ -2109,6 +2110,73 @@ def verify_hires_files(new_isrcs, union, order_by_isrc, out_path, cfg, source_ur
     log(f'  [verify-hires] genuine/not-flagged={ok}  fake={fake}  not-checked={err}  (report only)')
     return rows
 
+LYRICS_SOURCES = ('tidal', 'deezer')   # the modules that serve lyrics (Apple/Qobuz do not)
+
+
+def fetch_lyrics(core, isrc, cands):
+    """LyricsInfo from each lyrics source that has this ISRC, stopping at the first
+    time-synced one (it wins anyway)."""
+    found = []
+    for svc in LYRICS_SOURCES:
+        cand = (cands or {}).get(svc) or probe_isrc(core, svc, isrc)
+        if not cand:
+            continue
+        mod = core.module(svc)
+        if mod is None or not hasattr(mod, 'get_track_lyrics'):
+            continue
+        info = call_timeout(lambda: mod.get_track_lyrics(str(cand[0])), 15, default=None)
+        if info is None:
+            continue
+        found.append(info)
+        if (getattr(info, 'synced', None) or '').strip():
+            break
+    return found
+
+
+def save_lyrics(core, union, cfg, library_root):
+    """Write the lyrics of every song of this link that is in the library and has none
+    yet in cfg['lyrics_folder'] (same folder layout as the library)."""
+    from utils import lyrics_sidecar as ls
+    from orpheus.isrc_library_index import IsrcLibraryIndex
+    lyrics_root = cfg['lyrics_folder']
+    idx = IsrcLibraryIndex(library_root, CONFIG_DIR, print_fn=lambda *a, **k: None)
+    misses = ls.Misses(CONFIG_DIR)
+    counts = {'.lrc': 0, '.txt': 0, 'none': 0, 'had': 0}
+    try:
+        if not idx.is_built():
+            log(f'  [lyrics] ISRC index for "{library_root}" not built -> lyrics skipped')
+            return counts
+        for isrc in sorted(union):
+            if misses.recent(isrc):
+                continue
+            song = idx.find(isrc)
+            base = song and ls.lyrics_base(song, library_root, lyrics_root)
+            if not base:
+                continue
+            if ls.has_lyrics(base):
+                counts['had'] += 1
+                continue
+            text, ext = ls.pick(fetch_lyrics(core, isrc, union.get(isrc)))
+            if not text:
+                misses.add(isrc)
+                counts['none'] += 1
+                continue
+            try:
+                ls.write(base, text, ext)
+                counts[ext] += 1
+            except OSError as e:
+                log(f'  [lyrics] {isrc}: could not write {base}{ext} ({e})')
+    finally:
+        idx.close()
+        try:
+            misses.save()
+        except Exception:
+            pass
+    log(f'\n  [lyrics] saved {counts[".lrc"]} synced (.lrc) + {counts[".txt"]} plain (.txt) in '
+        f'{lyrics_root}; {counts["had"]} already there; {counts["none"]} with no lyrics anywhere')
+    return counts
+
+
 def _spotify_tracks_blocked():
     """True while the Spotify Web API 'tracks' bucket is blocked by an earlier 429."""
     try:
@@ -2217,10 +2285,16 @@ def main():
                          'Report only: nothing is deleted or replaced. Needs numpy + soundfile.')
     ap.add_argument('--no-verify-hires', dest='verify_hires', action='store_false',
                     help='Disable hi-res verification (overrides verify_hires from settings).')
+    ap.add_argument('--lrc-only', action='store_true',
+                    help='Download no audio: only save the missing lyrics of the songs already in the '
+                         'library (needs artist_best_quality.lyrics_folder).')
     ap.add_argument('--dry', action='store_true', help='Show the plan (service + quality per track); download nothing.')
     ap.add_argument('--no-cache', action='store_true',
                     help='Ignore the per-artist enumeration cache (config/enum_cache); read metadata live.')
     args = ap.parse_args()
+    if args.lrc_only and not cfg['lyrics_folder']:
+        raise SystemExit('--lrc-only needs artist_best_quality.lyrics_folder in settings.json '
+                         '(the folder where the lyrics are saved).')
 
     target_raw = (args.quality or cfg['default_quality'] or 'best').strip().lower()
     target = TARGET_ALIASES.get(target_raw)
@@ -2336,6 +2410,7 @@ def main():
         f'{"credited=" + str(credited) + "; " if mtype == "artist" else ""}'
         f'dedup={not args.no_dedup and cfg["dedup_with_library"]}')
 
+    lyrics_ready = False   # set once the song list is final (not on --dry)
     try:
         union = {}  # isrc -> {service: (id, bd, sr)}
         _ORPHAN_ISRCS.clear()
@@ -2518,6 +2593,12 @@ def main():
                 log(f'  ... and {len(plan) - 200} more')
             return
 
+        # lyrics of every song of this link that ends up in the library (after delivery)
+        lyrics_ready = bool(cfg['lyrics_folder'])
+        if args.lrc_only:
+            log('\n--lrc-only: no audio downloaded; saving the missing lyrics of the songs in the library')
+            return
+
         if not plan:
             log('Nothing to download.')
             return
@@ -2670,6 +2751,11 @@ def main():
                     f'{", " + str(len(st["failed"])) + " kept in staging for retry" if st["failed"] else ""}')
             except Exception as e:
                 log(f'  [stage] final delivery failed ({e}); files stay in staging and are retried next run')
+        if lyrics_ready:
+            try:
+                save_lyrics(core, union, cfg, cfg['library_root'] or out_path)
+            except Exception as e:
+                log(f'  [lyrics] skipped ({e})')
         core.close()
 
 

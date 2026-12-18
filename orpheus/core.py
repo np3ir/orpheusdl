@@ -166,6 +166,7 @@ class Orpheus:
                 "disabled_services": [],
                 "search_only_services": [],
                 "alternate_ties": False,
+                "lyrics_folder": "",
                 "dedup_with_library": True,
                 "library_root": "",
                 "credited_albums": False,
