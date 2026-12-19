@@ -174,6 +174,7 @@ def test_pulled_tidal_recordings_are_looked_up_elsewhere(monkeypatch):
     monkeypatch.setattr(abq, '_ORPHAN_ISRCS', {'GONE2', 'KEPT1'})
     found = {('deezer', 'GONE2'): ('9', 16, 44.1)}
     monkeypatch.setattr(abq, 'probe_isrc', lambda core, svc, isrc: found.get((svc, isrc)))
+    monkeypatch.setattr(abq, '_tidal_account_isrc', lambda core, isrc: None)   # account: pulled too
     union = {'KEPT1': {'qobuz': ('1', 16, 44.1)}}
     abq._adopt_orphans(None, union, ['tidal', 'deezer'])
     assert union['GONE2'] == {'deezer': ('9', 16, 44.1)}   # pulled from TIDAL, on Deezer
@@ -192,3 +193,42 @@ def test_guest_isrc_lookup_records_credited_names(guest, monkeypatch):
     guest(handler)
     assert abq.probe_isrc(None, 'tidal', 'ZZ1') == ('55', 16, 44.1)
     assert abq._CAND_NAMES[('tidal', 'ZZ1')][0] == 'Ayceey Saints'
+
+
+def account(items):
+    return SimpleNamespace(session=lambda name: SimpleNamespace(
+        get_tracks_by_isrc=lambda isrc: {'items': items}))
+
+
+def test_no_availability_is_confirmed_with_the_account(guest, monkeypatch):
+    # Average White Band "Volume VIII": the guest catalog gives no availability, the
+    # account streams it -> downloadable from TIDAL.
+    monkeypatch.setattr(abq, '_TIDAL_UNSURE', set())
+    guest(lambda p: {'data': [track('3212543', 'GBBLG8000331', availability=None)]})
+    ok = account([{'id': 3212543, 'audioQuality': 'LOSSLESS', 'streamReady': True},
+                  {'id': 444496331, 'audioQuality': 'HI_RES_LOSSLESS', 'streamReady': True}])
+    assert abq.probe_isrc(ok, 'tidal', 'GBBLG8000331') == ('444496331', 24, 96.0)   # best version
+    gone = account([{'id': 1, 'audioQuality': 'LOSSLESS', 'streamReady': False}])
+    assert abq.probe_isrc(gone, 'tidal', 'GBBLG8000331') is None             # account: not streamable
+    assert abq.probe_isrc(account([]), 'tidal', 'GBBLG8000331') is None      # account: not found
+
+
+def test_a_known_streamable_answer_does_not_ask_the_account(guest, monkeypatch):
+    monkeypatch.setattr(abq, '_TIDAL_UNSURE', set())
+    guest(lambda p: {'data': [track('5', 'OK5')]})
+    assert abq.probe_isrc(no_account(), 'tidal', 'OK5') == ('5', 16, 44.1)
+
+
+def test_explicitly_not_streamable_is_not_asked_again(guest, monkeypatch):
+    monkeypatch.setattr(abq, '_TIDAL_UNSURE', set())
+    guest(lambda p: {'data': [track('6', 'PRE6', availability=('DOWNLOAD',))]})
+    assert abq.probe_isrc(no_account(), 'tidal', 'PRE6') is None
+
+
+def test_orphans_from_an_artist_are_confirmed_with_the_account(monkeypatch):
+    monkeypatch.setattr(abq, '_ORPHAN_ISRCS', {'AWB1'})
+    monkeypatch.setattr(abq, 'probe_isrc', lambda core, svc, isrc: None)
+    monkeypatch.setattr(abq, '_tidal_account_isrc', lambda core, isrc: ('77', 16, 44.1))
+    union = {}
+    abq._adopt_orphans(None, union, ['tidal', 'deezer'])
+    assert union == {'AWB1': {'tidal': ('77', 16, 44.1)}}

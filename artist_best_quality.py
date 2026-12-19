@@ -730,6 +730,10 @@ def _tidal_guest_quality(media_tags):
 # traffic: no account (v1) request per ISRC, which matters for big playlists.
 _TIDAL_MISS = object()   # guest lookup unavailable/failed -> caller uses the account session
 _TIDAL_ISRC_CACHE = {}   # ISRC -> (track_id, bit_depth, sample_rate, artist_id) | None (not on Tidal)
+# ISRCs whose guest answer has FLAC versions but no availability field at all. That
+# usually means pulled, but not always (Average White Band "Volume VIII" streams fine
+# on the account), so the account decides for these.
+_TIDAL_UNSURE = set()
 _TIDAL_ISRC_BATCH = 20
 _TIDAL_TRACK_NAMES = {}  # track_id -> credited artist names (guest ISRC lookups)
 
@@ -758,9 +762,9 @@ def _tidal_guest_isrc_query(isrcs):
             _TIDAL_TRACK_NAMES[str(t['id'])] = [names.get(a.get('id')) or '' for a in arts
                                                ] + _title_feats(at.get('title'), at.get('version'))
             art_id = str(arts[0]['id']) if arts and arts[0].get('id') else None
-            avail = at.get('availability')  # same rule as enumerate_tidal: no STREAM -> not usable
+            avail = at.get('availability')  # None: unknown (absent field), see _TIDAL_UNSURE
             out.setdefault(isrc, []).append((str(t['id']), bd, sr, art_id,
-                                             bool(avail) and 'STREAM' in avail))
+                                             None if avail is None else 'STREAM' in avail))
         path = (j.get('links') or {}).get('next')
         if path:
             time.sleep(0.03)
@@ -774,7 +778,7 @@ def _tidal_best_version(versions):
     if not versions:
         return None
     art_id = next((v[3] for v in versions if v[3]), None)
-    flac = [v for v in versions if v[1] and v[4]]
+    flac = [v for v in versions if v[1] and v[4] is True]
     if not flac:
         return (None, 0, 0.0, art_id)
     tid, bd, sr = max(flac, key=lambda v: (v[1], v[2]))[:3]
@@ -805,6 +809,9 @@ def _tidal_guest_isrc_fetch(isrcs):
                     continue
                 best = _tidal_best_version(alone.get(i) or found.get(i))
             _TIDAL_ISRC_CACHE[i] = best
+            versions = found.get(i) or []
+            if best is not None and not best[1] and any(v[1] and v[4] is None for v in versions):
+                _TIDAL_UNSURE.add(i)
     if failed:
         log(f'  ⚠️ tidal: guest ISRC lookup failed for {failed} ISRC(s) -> using the account for them')
 
@@ -1319,19 +1326,19 @@ def _adopt_orphans(core, union, active):
     orphans = sorted(i for i in _ORPHAN_ISRCS if i not in union)
     if not orphans:
         return
-    log(f'Looking up {len(orphans)} recording(s) TIDAL no longer serves on the other services...')
+    log(f'Looking up {len(orphans)} recording(s) TIDAL lists without availability '
+        f'(your TIDAL account and the other services)...')
     if 'applemusic' in active and _apple_api(core):
         _apple_isrc_fetch(core, orphans)  # one batched lookup instead of one per ISRC
     found = 0
     for isrc in orphans:
         for svc in active:
-            if svc == 'tidal':
-                continue
-            cand = probe_isrc(core, svc, isrc)
+            # The guest catalog alone cannot tell pulled from streamable: the account can.
+            cand = _tidal_account_isrc(core, isrc) if svc == 'tidal' else probe_isrc(core, svc, isrc)
             if cand:
                 union.setdefault(isrc, {})[svc] = cand
         found += isrc in union
-    log(f'  {found} of them found elsewhere')
+    log(f'  {found} of them found')
 
 
 def _warn_mixed_profile(svc, src_set, mp, artist_name):
@@ -1649,6 +1656,21 @@ def _apple_source_isrcs(core, mtype, mid):
     return out
 
 
+def _tidal_account_isrc(core, isrc):
+    """(track_id, bit_depth, sample_rate) of the best streamable FLAC version the
+    TIDAL ACCOUNT session has for this ISRC, else None."""
+    res = call_timeout(lambda: core.session('tidal').get_tracks_by_isrc(isrc),
+                       15, default=None, label=f'tidal isrc {isrc}')
+    items = res.get('items') if isinstance(res, dict) else res
+    best = None
+    for it in items or []:
+        bd, sr = tidal_quality(it.get('audioQuality'))
+        if it.get('id') is not None and bd and it.get('streamReady') is not False:
+            if best is None or (bd, sr) > best[1:]:
+                best = (str(it['id']), bd, sr)
+    return best
+
+
 def probe_isrc(core, service, isrc):
     """Return (track_id, bit_depth, sample_rate) if `service` has this ISRC as a
     FLAC candidate, else None. Used for track/album/playlist links, where there
@@ -1659,18 +1681,11 @@ def probe_isrc(core, service, isrc):
         return _APPLE_ISRC_CACHE.get(up)
     if service == 'tidal':
         hit = _tidal_guest_isrc(up)
-        if hit is not _TIDAL_MISS:
+        if hit is not _TIDAL_MISS and up not in _TIDAL_UNSURE:
             if hit and hit[1] and _TIDAL_TRACK_NAMES.get(str(hit[0])):
                 _CAND_NAMES[('tidal', up)] = _TIDAL_TRACK_NAMES[str(hit[0])]
             return (hit[0], hit[1], hit[2]) if hit and hit[1] else None  # bd 0: lossy only / not streamable
-        res = call_timeout(lambda: core.session('tidal').get_tracks_by_isrc(isrc),
-                           15, default=None, label=f'tidal isrc {isrc}')
-        items = res.get('items') if isinstance(res, dict) else res
-        for it in items or []:
-            bd, sr = tidal_quality(it.get('audioQuality'))
-            if it.get('id') is not None and bd:
-                return (str(it['id']), bd, sr)
-        return None
+        return _tidal_account_isrc(core, isrc)
     if service == 'deezer':
         r = _deezer_public(core, f'/track/isrc:{isrc}', f'ISRC {isrc}') or {}
         # readable False: not playable here (pulled / other country). The download
