@@ -70,6 +70,9 @@ class _Core:
     def module(self, name):
         return self.mods.get(name)
 
+    def available(self, name):
+        return True
+
 
 def test_save_lyrics_only_for_library_songs_missing_them(tmp_path, monkeypatch):
     lib, lyr = tmp_path / 'lib', tmp_path / 'Letras'

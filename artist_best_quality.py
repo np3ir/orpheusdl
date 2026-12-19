@@ -243,13 +243,33 @@ class Core:
         from orpheus.core import Orpheus
         self.orpheus = Orpheus()
         self._modules = {}
+        self._failed = {}       # name -> error of a module that could not load (e.g. bad login)
 
     def module(self, name):
+        if name in self._failed:
+            raise self._failed[name]
         if name not in self._modules:
             log(f'  loading module: {name} ...')
-            self._modules[name] = (self.orpheus.load_module(name)
-                                   or self.orpheus.loaded_modules.get(name))
+            try:
+                self._modules[name] = (self.orpheus.load_module(name)
+                                       or self.orpheus.loaded_modules.get(name))
+            except Exception as e:
+                self._failed[name] = e
+                raise
         return self._modules[name]
+
+    def available(self, name):
+        """Load the module now; False (logged once) when it cannot, e.g. an expired
+        login, so the run carries on with the other services."""
+        if name in self._failed:
+            return False
+        try:
+            self.module(name)
+            return True
+        except Exception as e:
+            log(f'  {name}: cannot log in ({e}); skipping {name} this run. '
+                f'Fix its login in config/settings.json.')
+            return False
 
     def session(self, name):
         return getattr(self.module(name), 'session', None)
@@ -2118,6 +2138,8 @@ def fetch_lyrics(core, isrc, cands):
     time-synced one (it wins anyway)."""
     found = []
     for svc in LYRICS_SOURCES:
+        if not core.available(svc):
+            continue
         cand = (cands or {}).get(svc) or probe_isrc(core, svc, isrc)
         if not cand:
             continue
@@ -2405,6 +2427,12 @@ def main():
         active = [src_service] + active
         if src_service not in cfg['search_only_services']:
             prefer = [src_service] + [s for s in prefer if s != src_service]
+    # A service whose login fails (expired Deezer ARL, ...) is skipped, not fatal.
+    # The link's own service is needed to read the link, so it is not skipped.
+    for svc in [s for s in active if s not in (src_service, 'applemusic')]:
+        if not core.available(svc):
+            active = [s for s in active if s != svc]
+            prefer = [s for s in prefer if s != svc]
     log(f'Source: {src_service} {mtype} {mid}')
     log(f'Target quality: {target} (download @ {dlq}); services: {", ".join(active)}; '
         f'{"credited=" + str(credited) + "; " if mtype == "artist" else ""}'

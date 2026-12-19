@@ -464,3 +464,27 @@ def test_apple_station_takes_distinct_songs_up_to_limit_and_stops_when_dry(monke
     got = abq._apple_station_songs(Api(), 'ra.x', limit=10)
     assert [s['id'] for s in got] == ['1', '2', '3']
     assert len(abq._apple_station_songs(Api(), 'ra.x', limit=10)) == 0   # batches exhausted: stops after 5 dry rounds
+
+
+def test_a_service_whose_login_fails_is_skipped_not_fatal(monkeypatch):
+    class Orpheus:
+        loaded_modules = {}
+        calls = 0
+
+        def load_module(self, name):
+            Orpheus.calls += 1
+            if name == 'deezer':
+                raise RuntimeError('Invalid arl')
+            return f'<{name}>'
+    logs = []
+    monkeypatch.setattr(abq, 'log', lambda *a, **k: logs.append(' '.join(map(str, a))))
+    core = abq.Core.__new__(abq.Core)
+    core.orpheus, core._modules, core._failed = Orpheus(), {}, {}
+    assert core.available('tidal') and core.module('tidal') == '<tidal>'
+    assert not core.available('deezer')
+    assert not core.available('deezer')                        # not retried, logged once
+    assert Orpheus.calls == 2
+    assert sum('skipping deezer' in m for m in logs) == 1
+    import pytest
+    with pytest.raises(RuntimeError):
+        core.module('deezer')                                   # callers that insist still see the error
