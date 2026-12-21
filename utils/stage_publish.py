@@ -159,28 +159,136 @@ def _iter_files(root):
             yield os.path.join(dirpath, name)
 
 
+# ---------------------------------------------------------------- uncached I/O (Windows)
+# On a network drive Windows may keep written data in its own cache and send it to the server
+# later; reading the file back then returns that cache, not what the NAS stored. A delivery
+# that never reached the NAS left full-size files of zeros in the library (2026-12). So the
+# temp file is written with write-through and verified with an unbuffered read, which both go
+# to the server. Elsewhere (or if the Windows calls are unavailable) plain I/O is used.
+_FILE_FLAG_WRITE_THROUGH = 0x80000000
+_FILE_FLAG_NO_BUFFERING = 0x20000000
+_FILE_FLAG_SEQUENTIAL_SCAN = 0x08000000
+
+
+def _kernel32():
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL('kernel32', use_last_error=True)
+    k.CreateFileW.restype = wintypes.HANDLE
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                              wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k.ReadFile.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                           ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    k.VirtualAlloc.restype = wintypes.LPVOID
+    k.VirtualAlloc.argtypes = [wintypes.LPVOID, ctypes.c_size_t, wintypes.DWORD, wintypes.DWORD]
+    k.VirtualFree.argtypes = [wintypes.LPVOID, ctypes.c_size_t, wintypes.DWORD]
+    return k
+
+
+def _win_create(path, access, disposition, flags):
+    import ctypes
+    k = _kernel32()
+    share = 0x1 | 0x2 | 0x4                                     # read | write | delete
+    p = os.path.abspath(path)
+    long_path = '\\\\?\\UNC\\' + p[2:] if p.startswith('\\\\') else '\\\\?\\' + p
+    handle = k.CreateFileW(long_path, access, share, None, disposition, 0x80 | flags, None)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return k, handle
+
+
+def _open_write_through(path):
+    """Binary write handle whose writes reach the destination before they return."""
+    if os.name != 'nt':
+        return open(path, 'wb')
+    import msvcrt
+    _k, handle = _win_create(path, 0x40000000, 2, _FILE_FLAG_WRITE_THROUGH)   # GENERIC_WRITE, CREATE_ALWAYS
+    return os.fdopen(msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY), 'wb')
+
+
+def _sha256_uncached(path):
+    """SHA-256 of what the storage holds, bypassing this machine's file cache."""
+    if os.name != 'nt':
+        return _sha256(path)
+    import ctypes
+    from ctypes import wintypes
+    k, handle = _win_create(path, 0x80000000, 3,                              # GENERIC_READ, OPEN_EXISTING
+                            _FILE_FLAG_NO_BUFFERING | _FILE_FLAG_SEQUENTIAL_SCAN)
+    buf = k.VirtualAlloc(None, CHUNK, 0x3000, 0x04)            # page-aligned, as unbuffered reads need
+    h = hashlib.sha256()
+    try:
+        if not buf:
+            raise ctypes.WinError(ctypes.get_last_error())
+        got = wintypes.DWORD()
+        while True:
+            if not k.ReadFile(handle, buf, CHUNK, ctypes.byref(got), None):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if got.value == 0:
+                break
+            h.update(ctypes.string_at(buf, got.value))
+    finally:
+        if buf:
+            k.VirtualFree(buf, 0, 0x8000)
+        k.CloseHandle(handle)
+    return h.hexdigest()
+
+
+def _is_busy(exc):
+    """Windows 'used by another process' / 'access denied' on a rename: usually an antivirus,
+    indexer or player holding the file for a moment."""
+    return isinstance(exc, PermissionError) or getattr(exc, 'winerror', None) in (5, 32)
+
+
+RENAME_DELAYS = (1, 3, 8, 20)
+
+
+def _replace_retry(tmp, dst):
+    for attempt in range(len(RENAME_DELAYS) + 1):
+        try:
+            os.replace(tmp, dst)
+            return
+        except OSError as e:
+            if not _is_busy(e) or attempt == len(RENAME_DELAYS):
+                raise
+            time.sleep(RENAME_DELAYS[attempt])
+
+
+def is_damaged_audio(path, probe=64 * 1024):
+    """True for an audio file whose start is only zero bytes (a delivery whose data never
+    reached the storage). Such a file holds no music, so it may be replaced."""
+    if os.path.splitext(path)[1].lower() not in AUDIO_EXT:
+        return False
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(probe)
+    except OSError:
+        return False
+    return not head.strip(b'\0')
+
+
 def copy_verified(src, dst):
-    """Copy src to dst through a temp file next to dst, verify, then rename atomically.
-    Returns the final path. Raises OSError when the copy cannot be verified (dst untouched)."""
+    """Copy src to dst through a temp file next to dst, verify what the storage holds, then
+    rename atomically. Returns the final path. Raises OSError when the copy cannot be
+    verified (dst untouched)."""
     folder = os.path.dirname(dst)
     os.makedirs(folder, exist_ok=True)
     tmp = os.path.join(folder, f'{PUB_PREFIX}{os.getpid()}-{int(time.time() * 1000) % 10**8}.part')
     h = hashlib.sha256()
     try:
-        with open(src, 'rb') as fi, open(tmp, 'wb') as fo:
+        with open(src, 'rb') as fi, _open_write_through(tmp) as fo:
             for block in iter(lambda: fi.read(CHUNK), b''):
                 h.update(block)
                 fo.write(block)
             fo.flush()
-            try:
-                os.fsync(fo.fileno())
-            except OSError:
-                pass
+            os.fsync(fo.fileno())          # a failed flush means the data may not be there
         if os.path.getsize(tmp) != os.path.getsize(src):
             raise OSError('size mismatch after copy')
-        if _sha256(tmp) != h.hexdigest():
-            raise OSError('checksum mismatch after copy')
-        os.replace(tmp, dst)
+        if _sha256_uncached(tmp) != h.hexdigest():
+            raise OSError('checksum mismatch after copy (the destination does not hold what was sent)')
+        _replace_retry(tmp, dst)
+        if os.path.getsize(dst) != os.path.getsize(src):
+            raise OSError('size mismatch after rename')
         return dst
     except BaseException:
         if not _remove_quietly(tmp):
@@ -319,10 +427,14 @@ def publish_dir(src_root, dst_root, index=None, log=print, copy=None, evidence_o
                             delivered = target
                             outcome = 'reused'
                             break
-                        in_place = upgrading and _is_worse_copy(target, ev)
+                        damaged = is_damaged_audio(target)
+                        in_place = damaged or (upgrading and _is_worse_copy(target, ev))
+                        if damaged:
+                            log(f'  [stage] {rel}: the library file with this name holds no audio '
+                                f'(only zero bytes); replacing it')
                         if not in_place:
                             target = _numbered(target)     # different content, same name
-                        # else: verified copy + atomic rename replaces the worse file in place
+                        # else: verified copy + atomic rename replaces that file in place
                     final = copy(src, target)
                     delivered = final
                     if ev:

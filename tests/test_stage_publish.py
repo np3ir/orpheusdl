@@ -46,7 +46,7 @@ def test_copy_verified_ok_and_leaves_no_temp(tmp_path):
 def test_copy_verified_detects_corruption(tmp_path, monkeypatch):
     src = write(str(tmp_path / 's' / 'a.flac'))
     dst = str(tmp_path / 'd' / 'a.flac')
-    monkeypatch.setattr(sp, '_sha256', lambda p: 'bad')          # what landed does not match
+    monkeypatch.setattr(sp, '_sha256_uncached', lambda p: 'bad')          # what landed does not match
     with pytest.raises(OSError):
         sp.copy_verified(src, dst)
     assert not os.path.exists(dst) and os.listdir(os.path.dirname(dst)) == []
@@ -274,7 +274,7 @@ def test_other_errors_are_not_retried(tmp_path, monkeypatch):
 def test_failed_copy_cleans_its_temp_file_or_remembers_it(tmp_path, monkeypatch):
     src = write(str(tmp_path / 's' / 'a.flac'))
     dst = str(tmp_path / 'd' / 'a.flac')
-    monkeypatch.setattr(sp, '_sha256', lambda p: 'bad')
+    monkeypatch.setattr(sp, '_sha256_uncached', lambda p: 'bad')
     with pytest.raises(OSError):
         sp.copy_verified(src, dst)
     assert os.listdir(os.path.dirname(dst)) == [] and not sp._ORPHAN_PARTS
@@ -364,3 +364,73 @@ def test_error_txt_is_appended_not_numbered(tmp_path):
     assert sorted(os.listdir(dst)) == ['error.txt'] and not st['failed']
     assert b'old' in (dst / 'error.txt').read_bytes() and b'new' in (dst / 'error.txt').read_bytes()
     assert not (src / 'error.txt').exists()
+
+
+def test_uncached_hash_matches_the_plain_hash(tmp_path):
+    f = write(str(tmp_path / 'a.flac'), os.urandom(3 * sp.CHUNK + 12345))     # several chunks + a tail
+    assert sp._sha256_uncached(f) == sp._sha256(f)
+    empty = write(str(tmp_path / 'e.flac'), b'')
+    assert sp._sha256_uncached(empty) == sp._sha256(empty)
+
+
+def test_write_through_handle_writes_the_file(tmp_path):
+    f = str(tmp_path / 'w.part')
+    with sp._open_write_through(f) as fo:
+        fo.write(b'abc' * 1000)
+        fo.flush()
+        os.fsync(fo.fileno())
+    assert open(f, 'rb').read() == b'abc' * 1000
+
+
+def test_busy_rename_is_retried_then_delivered(tmp_path, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(sp.time, 'sleep', lambda s: sleeps.append(s))
+    src = write(str(tmp_path / 's' / 'a.flac'), b'music')
+    dst = str(tmp_path / 'd' / 'a.flac')
+    real, calls = os.replace, {'n': 0}
+
+    def busy_twice(a, b):
+        calls['n'] += 1
+        if calls['n'] <= 2:
+            e = PermissionError(13, 'The process cannot access the file because it is being used by another process')
+            e.winerror = 32
+            raise e
+        return real(a, b)
+    monkeypatch.setattr(sp.os, 'replace', busy_twice)
+    assert sp.copy_verified(src, dst) == dst
+    assert open(dst, 'rb').read() == b'music' and sleeps == [1, 3]
+    assert [n for n in os.listdir(os.path.dirname(dst)) if n.startswith('.orpheus-')] == []
+
+
+def test_busy_rename_that_never_clears_leaves_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(sp.time, 'sleep', lambda s: None)
+    src = write(str(tmp_path / 's' / 'a.flac'), b'music')
+    dst = str(tmp_path / 'd' / 'a.flac')
+
+    def busy(a, b):
+        e = PermissionError(13, 'in use')
+        e.winerror = 32
+        raise e
+    monkeypatch.setattr(sp.os, 'replace', busy)
+    with pytest.raises(OSError):
+        sp.copy_verified(src, dst)
+    assert os.listdir(os.path.dirname(dst)) == []
+
+
+def test_is_damaged_audio(tmp_path):
+    assert sp.is_damaged_audio(write(str(tmp_path / 'z.flac'), b'\0' * 200_000))
+    assert not sp.is_damaged_audio(write(str(tmp_path / 'ok.flac'), b'fLaC' + b'\0' * 200_000))
+    assert not sp.is_damaged_audio(write(str(tmp_path / 'z.txt'), b'\0' * 100))     # not audio
+    assert not sp.is_damaged_audio(str(tmp_path / 'missing.flac'))
+
+
+def test_damaged_library_file_is_replaced_not_numbered(tmp_path):
+    s, d = str(tmp_path / 'stage'), str(tmp_path / 'lib')
+    write(os.path.join(d, 'A', 'x.flac'), b'\0' * 100_000)          # delivery that never reached the NAS
+    write(os.path.join(s, 'A', 'x.flac'), b'fLaC real music')
+    logs = []
+    st = sp.publish_dir(s, d, log=logs.append)
+    assert st['moved'] == 1 and not st['failed']
+    assert open(os.path.join(d, 'A', 'x.flac'), 'rb').read() == b'fLaC real music'
+    assert not os.path.exists(os.path.join(d, 'A', 'x (2).flac'))
+    assert any('holds no audio' in m for m in logs)

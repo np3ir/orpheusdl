@@ -207,6 +207,47 @@ def rmdir_if_empty(p):
         pass
 
 
+# ---------------------------------------------------------------- 1b. files of zeros
+def only_zeros(p, probe=64 * 1024):
+    try:
+        with open(p, 'rb') as f:
+            return not f.read(probe).strip(b'\0')
+    except OSError:
+        return False
+
+
+def repair_zero_files(state, ch, log):
+    """A delivery whose data never reached the NAS left a full-size file of zero bytes under
+    the song's name, and the next delivery put the real song next to it as 'name (2).ext'.
+    Zero file + a readable numbered copy of the same size -> the zero file goes to #recycle and
+    the copy takes the clean name. A zero file with no such copy is only reported (the next
+    download of that song replaces it)."""
+    fixed, orphans = 0, []
+    for p, r in sorted(state.items()):
+        if float(r[5] or 0) > 0 or not only_zeros(p):
+            continue
+        base, ext = os.path.splitext(p)
+        good = None
+        for n in range(2, 10):
+            q = f'{base} ({n}){ext}'
+            row = state.get(q)
+            if row and float(row[5] or 0) > 0 and row[2] == r[2] and not only_zeros(q):
+                good = q
+                break
+        if good is None:
+            orphans.append(p)
+            continue
+        ch.recycle(p)
+        ch.rename(good, p)
+        state[p] = [p] + state.pop(good)[1:]
+        fixed += 1
+    with open(os.path.join(OUT, 'archivos_de_ceros.txt'), 'w', encoding='utf-8') as f:
+        f.write(''.join(z(p) + '\n' for p in orphans))
+    log(f'archivos de ceros: {fixed} reemplazados por su copia buena, {len(orphans)} sin copia '
+        f'(lista en archivos_de_ceros.txt)')
+    return orphans
+
+
 # ---------------------------------------------------------------- 2. same song, other ISRC
 def dedup_other_isrc(state, ch, log):
     groups = defaultdict(list)
@@ -393,6 +434,7 @@ def main():
     log('inicio' + (' (PRUEBA, no se mueve nada)' if DRY else ''))
     state = refresh_state(log)
     ch = Changes()
+    zeros = repair_zero_files(state, ch, log)
     dedup_other_isrc(state, ch, log)
     alias_path = os.path.join(OUT, 'folder_aliases.json')
     try:
@@ -417,6 +459,8 @@ def main():
         f.write('\n'.join(lines) + '\n')
         for a, b in conflicts[:500]:
             f.write(f'sin tocar (mismo nombre, otra canción): {a}  <->  {b}\n')
+        for p in zeros[:500]:
+            f.write(f'archivo de ceros sin copia buena (volver a descargar): {z(p)}\n')
 
 
 if __name__ == '__main__':
