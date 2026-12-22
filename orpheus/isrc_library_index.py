@@ -99,10 +99,34 @@ class IsrcLibraryIndex:
                     yield os.path.join(dirpath, name)
 
     def _walk_error(self, error):
-        # A directory could not be listed -> the traversal is incomplete, so some
-        # files never enter `seen`. Pruning would then wrongly delete them. This is
-        # the only kind of error that must block completion/pruning.
-        self._walk_errors.append(str(error))
+        # A directory could not be listed -> some files may never enter `seen`, and
+        # pruning would then wrongly delete them. _build() later drops the errors of
+        # directories that were really deleted; any other one blocks completion/pruning.
+        self._walk_errors.append(error)
+
+    def _is_gone(self, path, listings):
+        """True only when `path` was deleted or renamed, not just unreachable.
+
+        An error code can't tell: Windows reports a lost share as "not found" too.
+        The proof is a folder above it (up to the root) that lists fine without it.
+        `listings` caches the folder listings of one scan.
+        """
+        path = os.path.abspath(path)
+        if not os.path.normcase(path).startswith(self._norm_root + os.sep):
+            return False
+        parent, name = os.path.split(path)
+        if parent not in listings:
+            try:
+                listings[parent] = {n.casefold() for n in os.listdir(parent)}
+            except OSError:
+                listings[parent] = None
+        names = listings[parent]
+        if names is None:
+            return self._is_gone(parent, listings)
+        # An empty root is an unmounted share, not a deleted library.
+        if not names and os.path.normcase(parent).rstrip('\\/') == self._norm_root:
+            return False
+        return name.casefold() not in names
 
     def _scan_error(self, error):
         # A single file could not be read/verified this round (transient NAS hiccup,
@@ -180,6 +204,10 @@ class IsrcLibraryIndex:
                             (path, mtime, size, isrc, skey))
                 done += len(batch)
                 self._print(f'  [isrc-index] {done}/{len(to_read)} tags inspected')
+        # A directory deleted or renamed while the scan ran is not a failure.
+        listings = {}
+        self._walk_errors = [e for e in self._walk_errors
+                             if not (getattr(e, 'filename', None) and self._is_gone(e.filename, listings))]
         # Only an incomplete *traversal* (a directory we couldn't list) must block
         # pruning/completion: pruning relies on `seen` being the full file set. A
         # handful of unreadable individual files must NOT keep a 100k-file library
@@ -188,7 +216,7 @@ class IsrcLibraryIndex:
         if not self._walk_errors:
             with self._mutex, self._conn:
                 for path in known:
-                    if path not in seen and not os.path.isfile(path):
+                    if path not in seen and not os.path.isfile(path) and self._is_gone(path, listings):
                         self._conn.execute('DELETE FROM files WHERE path=?', (path,))
                         removed += 1
                 self._meta_set('last_scan', time.time())
@@ -198,7 +226,7 @@ class IsrcLibraryIndex:
                  'seconds': round(time.time() - t0, 1)}
         if self._walk_errors:
             stats['error'] = 'incomplete_scan'
-            stats['errors'] = self._walk_errors[:10]
+            stats['errors'] = [str(e) for e in self._walk_errors[:10]]
         if self._scan_errors:
             stats['read_warnings'] = len(self._scan_errors)
             stats['read_error_samples'] = self._scan_errors[:5]

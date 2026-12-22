@@ -4,6 +4,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import shutil
 from types import SimpleNamespace
 import wave
 
@@ -125,6 +126,61 @@ def test_build_skips_quarantine_and_aborts_prune_on_walk_error(idx, monkeypatch)
     assert idx.build()['error'] == 'incomplete_scan'
     assert idx.last_scan() == previous
     assert idx.find('TEST00000001') == a
+
+
+def _walk_failing_on(idx, monkeypatch, folder, before=lambda: None):
+    """The next scan finds `folder` in its parent but cannot list it (WinError 3)."""
+    real = idx._iter_audio
+
+    def walk():
+        before()
+        idx._walk_error(FileNotFoundError(2, 'path not found', str(folder)))
+        yield from real()
+    monkeypatch.setattr(idx, '_iter_audio', walk)
+
+
+def test_folder_deleted_during_the_scan_is_pruned(idx, monkeypatch):
+    kept = audio(Path(idx.root) / 'A' / 'a.wav')
+    gone = Path(idx.root) / 'B' / 'Album' / 'b.wav'
+    audio(gone, isrc='TEST00000002')
+    idx.build(workers=2)
+    previous = idx.last_scan()
+    _walk_failing_on(idx, monkeypatch, gone.parent, before=lambda: shutil.rmtree(gone.parent.parent))
+    result = idx.build(workers=2)
+    assert 'error' not in result
+    assert result['removed'] == 1
+    assert idx.last_scan() > previous
+    assert [r[0] for r in idx._conn.execute('SELECT path FROM files')] == [kept]
+
+
+def test_folder_still_listed_blocks_the_prune(idx, monkeypatch):
+    # Same "not found" error, but its parent still lists the folder: a NAS hiccup.
+    audio(Path(idx.root) / 'A' / 'a.wav')
+    deleted = Path(audio(Path(idx.root) / 'A' / 'b.wav', isrc='TEST00000002'))
+    idx.build(workers=2)
+    deleted.unlink()
+    _walk_failing_on(idx, monkeypatch, Path(idx.root) / 'A')
+    result = idx.build(workers=2)
+    assert result['error'] == 'incomplete_scan'
+    assert all(isinstance(e, str) for e in result['errors'])
+    assert idx.row_count() == 2
+
+
+@pytest.mark.parametrize('listing', ['fails', 'empty'])
+def test_unreachable_share_never_prunes(idx, monkeypatch, listing):
+    audio(Path(idx.root) / 'A' / 'a.wav')
+    idx.build(workers=2)
+
+    def listdir(path):
+        if listing == 'empty' and path == idx.root:
+            return []
+        raise FileNotFoundError(2, 'network path not found', path)
+    # The share drops after the walk: nothing seen, every file "missing".
+    monkeypatch.setattr(idx, '_iter_audio', lambda: iter(()))
+    monkeypatch.setattr('orpheus.isrc_library_index.os.path.isfile', lambda p: False)
+    monkeypatch.setattr('orpheus.isrc_library_index.os.listdir', listdir)
+    idx.build(workers=2)
+    assert idx.row_count() == 1
 
 
 def test_quality_upgrade_is_additive_and_duration_is_checked(idx):
