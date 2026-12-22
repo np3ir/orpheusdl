@@ -70,6 +70,17 @@ async def track_guard_async(downloader, info):
             idx.close()
 
 
+def song_matches(idx, isrc, artist, name, explicit, duration, live):
+    """Library copies of this recording, best first: same ISRC, or the same song under
+    another ISRC. A live/acoustic take (`live`) is only matched by its ISRC. The one rule
+    used both by abq when it plans and by the downloader just before the transfer."""
+    from orpheus.audio_evidence import is_live, song_key
+    key = None if live else song_key(artist, name, explicit)
+    return [e for e in idx.candidates(isrc, key)
+            if abs(e.duration - duration) <= 2 and e.channels == 2
+            and (e.isrc == isrc or not is_live(e.path))]
+
+
 def decision(idx, info, location, upgrade=False):
     """Return (existing match, safe proposed location).
 
@@ -84,15 +95,10 @@ def decision(idx, info, location, upgrade=False):
     codec = getattr(getattr(info, 'codec', None), 'name', '').upper()
     if duration <= 0 or codec not in {'FLAC', 'ALAC', 'WAV', 'MP3', 'AAC', 'OPUS', 'VORBIS'}:
         return None, location
-    from orpheus.audio_evidence import is_live, song_key
+    from orpheus.audio_evidence import is_live
     artists = getattr(info, 'artists', None) or ['']
-    key = song_key(artists[0], getattr(info, 'name', '') or '', getattr(info, 'explicit', False))
-    isrc = track_isrc(info)
-    if is_live(location):
-        key = None                    # a live/acoustic take is only matched by its ISRC
-    candidates = [e for e in idx.candidates(isrc, key)
-                  if abs(e.duration - duration) <= 2 and e.channels == 2
-                  and (e.isrc == isrc or not is_live(e.path))]
+    candidates = song_matches(idx, track_isrc(info), artists[0], getattr(info, 'name', '') or '',
+                              getattr(info, 'explicit', False), duration, is_live(location))
     if not candidates:
         return None, location
     best = candidates[0]

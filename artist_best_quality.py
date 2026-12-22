@@ -458,6 +458,77 @@ _PRERELEASE = []  # list of (service, isrc, available_from, title)
 _TITLES = {}      # isrc -> track title, captured during enumeration for the pendientes log
 _SONGS = {}       # isrc -> (artist, title) as some service lists it, for services searched by text
 _SONG_ALBUMS = {} # isrc -> album titles the services list it on, same use
+# What a service says about a track, to recognise a song the library already has under
+# another ISRC before planning it: (artist, title, seconds, explicit, live).
+_FACTS = {}       # (service, track_id) -> facts
+_ISRC_FACTS = {}  # isrc -> facts of the first service that listed it (live if any says so)
+
+
+def _seconds(value):
+    """Seconds from a number or an ISO 8601 duration ("PT4M1S"); 0 when unknown."""
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        m = re.fullmatch(r'PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?', str(value))
+        return sum(float(g or 0) * k for g, k in zip(m.groups(), (3600, 60, 1))) if m else 0.0
+
+
+def _note_facts(service, track_id, isrc, artist, title, version, seconds, explicit, album):
+    """Keep a track's facts; incomplete ones are dropped (the downloader still checks it).
+    The title is built as the service's module names the downloaded file."""
+    from orpheus.audio_evidence import is_live
+    seconds = _seconds(seconds)
+    if not (track_id and isrc and artist and title and album and seconds > 0) or explicit is None:
+        return
+    if version:
+        title = f'{title} ({version})'
+    live = is_live(os.path.join(re.sub(r'[\\/]', ' ', album), re.sub(r'[\\/]', ' ', title)))
+    facts = (artist, title, seconds, bool(explicit), live)
+    _FACTS[(service, str(track_id))] = facts
+    isrc = isrc.strip().upper()
+    first = _ISRC_FACTS.setdefault(isrc, facts)
+    if live and not first[4]:
+        _ISRC_FACTS[isrc] = first[:4] + (True,)
+
+
+def _note_tidal(track, isrc):
+    """Facts from a TIDAL account (v1) track row."""
+    arts = track.get('artists') or [track.get('artist') or {}]
+    _note_facts('tidal', track.get('id'), isrc, arts[0].get('name'), track.get('title'), track.get('version'),
+                track.get('duration'), track.get('explicit'), (track.get('album') or {}).get('title'))
+
+
+def _note_deezer(row, isrc, album=None):
+    """Facts from a Deezer account (gw-light) track row."""
+    arts = row.get('ARTISTS') or [row]
+    explicit = row.get('EXPLICIT_LYRICS')
+    _note_facts('deezer', row.get('SNG_ID'), isrc, arts[0].get('ART_NAME'), row.get('SNG_TITLE'),
+                row.get('VERSION'), row.get('DURATION'), None if explicit is None else str(explicit) == '1',
+                row.get('ALB_TITLE') or album)
+
+
+def _note_qobuz(track, isrc, album):
+    """Facts from a Qobuz track row."""
+    title = (track.get('title') or '').rstrip()
+    if track.get('work'):
+        title = f"{track['work']} - {title}"
+    name = album.get('title') or ''
+    if album.get('version'):
+        name = f"{name} ({album['version']})"
+    _note_facts('qobuz', track.get('id'), isrc, (track.get('performer') or {}).get('name'), title,
+                track.get('version'), track.get('duration'), track.get('parental_warning'), name)
+
+
+def _note_apple(song, isrc):
+    """Facts from an Apple Music catalog song."""
+    at = song.get('attributes') or {}
+    arts = _apple_rel_artists(song)
+    artist = ((arts[0].get('attributes') or {}).get('name') if arts else None) or at.get('artistName')
+    _note_facts('applemusic', song.get('id'), isrc, artist, at.get('name'), None,
+                (at.get('durationInMillis') or 0) // 1000, at.get('contentRating') == 'explicit',
+                at.get('albumName'))
+
+
 # Recordings a service lists for the artist but cannot serve (pulled from TIDAL): it is
 # not offered as their source, but they are still looked up on the other services.
 _ORPHAN_ISRCS = set()
@@ -590,6 +661,7 @@ def enumerate_qobuz(session, artist_id, credited, max_albums=0, artist_filter=Tr
                 skipped += 1
                 continue
             _TITLES.setdefault(isrc, tr.get('title') or '')
+            _note_qobuz(tr, isrc, data)
             _keep_best(out, isrc, (str(tid), int(bd), float(sr)))
         time.sleep(0.1)
     if skipped_albums:
@@ -744,7 +816,7 @@ def _tidal_guest_isrc_query(isrcs):
     """One /tracks?filter[isrc]=... lookup, following pagination (single ISRC).
     Returns {ISRC: [(track_id, bd, sr, artist_id, streamable), ...]}, or None if
     any page failed (an incomplete answer must not be read as "absent")."""
-    query = urlencode([('countryCode', _TIDAL_CC), ('include', 'artists')]
+    query = urlencode([('countryCode', _TIDAL_CC), ('include', 'artists,albums')]
                       + [('filter[isrc]', i) for i in isrcs], safe='[]')
     path, seen, out = f'/tracks?{query}', set(), {}
     while path and path not in seen and len(seen) < 20:
@@ -754,6 +826,8 @@ def _tidal_guest_isrc_query(isrcs):
             return None
         names = {x.get('id'): (x.get('attributes') or {}).get('name')
                  for x in j.get('included') or [] if x.get('type') == 'artists'}
+        albums = {x.get('id'): (x.get('attributes') or {}).get('title')
+                  for x in j.get('included') or [] if x.get('type') == 'albums'}
         for t in j.get('data') or []:
             at = t.get('attributes') or {}
             isrc = (at.get('isrc') or '').strip().upper()
@@ -765,6 +839,10 @@ def _tidal_guest_isrc_query(isrcs):
                                                ] + _title_feats(at.get('title'), at.get('version'))
             art_id = str(arts[0]['id']) if arts and arts[0].get('id') else None
             _note_song(isrc, names.get(arts[0].get('id')) if arts else None, at.get('title'), at.get('version'))
+            albs = ((t.get('relationships') or {}).get('albums') or {}).get('data') or []
+            _note_facts('tidal', t['id'], isrc, names.get(arts[0].get('id')) if arts else None, at.get('title'),
+                        at.get('version'), at.get('duration'), at.get('explicit'),
+                        albums.get(albs[0].get('id')) if albs else None)
             avail = at.get('availability')  # None: unknown (absent field), see _TIDAL_UNSURE
             out.setdefault(isrc, []).append((str(t['id']), bd, sr, art_id,
                                              None if avail is None else 'STREAM' in avail))
@@ -838,7 +916,7 @@ def enumerate_tidal(session, artist_id, credited, max_albums=0, artist_filter=Tr
     out = {}
     skipped = skipped_albums = unavailable = pulled = 0
     failed_albums = []
-    album_ids, alb_artist_ids, alb_date = [], {}, {}
+    album_ids, alb_artist_ids, alb_date, alb_title = [], {}, {}, {}
     # include=albums.artists (not just albums): per the TIDAL API reference a
     # relationship is only present on an included resource when its path is named
     # in `include`, so with include=albums the albums carry no `artists` and
@@ -853,6 +931,7 @@ def enumerate_tidal(session, artist_id, credited, max_albums=0, artist_filter=Tr
             album_ids.append(aid)
             at = (by_id.get(aid) or {}).get('attributes') or {}
             alb_date[aid] = at.get('releaseDate') or ''
+            alb_title[aid] = at.get('title') or ''
             arts = (((by_id.get(aid) or {}).get('relationships') or {}).get('artists') or {}).get('data') or []
             alb_artist_ids[aid] = {str(a.get('id')) for a in arts if a.get('id')}
     album_ids = list(dict.fromkeys(album_ids))
@@ -910,6 +989,9 @@ def enumerate_tidal(session, artist_id, credited, max_albums=0, artist_filter=Tr
                     pulled += 1
                     _ORPHAN_ISRCS.add(isrc)
                     continue
+                first = (((t.get('relationships') or {}).get('artists') or {}).get('data') or [{}])[0]
+                _note_facts('tidal', tid, isrc, names.get(first.get('id')), at.get('title'), at.get('version'),
+                            at.get('duration'), at.get('explicit'), alb_title.get(aid))
                 _keep_best(out, isrc, (str(tid), bd, sr))
         if not got_any:
             failed_albums.append(aid)
@@ -976,6 +1058,7 @@ def _enumerate_tidal_auth(session, artist_id, credited, max_albums=0, artist_fil
                 skipped += 1
                 continue
             _TITLES.setdefault(isrc, item.get('title') or '')
+            _note_tidal(item, isrc)
             _keep_best(out, isrc, (str(tid), bd, sr))
         time.sleep(0.1)
     if skipped_albums:
@@ -1042,6 +1125,7 @@ def enumerate_deezer(session, artist_id, credited, max_albums=0, artist_filter=T
                 lossy += 1
                 continue
             _TITLES.setdefault(isrc, tr.get('SNG_TITLE') or '')
+            _note_deezer(tr, isrc, (album.get('DATA') or {}).get('ALB_TITLE'))
             _keep_best(out, isrc, (str(tid), 16, 44.1))  # Deezer FLAC = 16/44.1
         time.sleep(0.1)
     if skipped_albums:
@@ -1109,6 +1193,7 @@ def enumerate_applemusic(session, artist_id, credited, max_albums=0, artist_filt
             lossy += 1
             continue
         _TITLES.setdefault(isrc, (s.get('attributes') or {}).get('name') or '')
+        _note_apple(s, isrc)
         _keep_best(out, isrc, (str(s['id']), q[0], q[1]))
     if skipped_albums:
         log(f'  applemusic: skipped {skipped_albums} album(s) not credited to this artist')
@@ -1165,7 +1250,7 @@ def _read_enum_cache(path):
     return data
 
 
-def _write_enum_cache(path, out, titles_delta, pre_delta, album_ids, orphans=()):
+def _write_enum_cache(path, out, titles_delta, pre_delta, album_ids, orphans=(), facts=None):
     try:
         os.makedirs(_ENUM_CACHE_DIR, exist_ok=True)
         tmp = f'{path}.{os.getpid()}.tmp'
@@ -1173,7 +1258,7 @@ def _write_enum_cache(path, out, titles_delta, pre_delta, album_ids, orphans=())
             json.dump({'ts': time.time(),
                        'out': {k: list(v) for k, v in out.items()},
                        'titles': titles_delta, 'prerelease': pre_delta,
-                       'album_ids': album_ids, 'orphans': list(orphans)}, f)
+                       'album_ids': album_ids, 'orphans': list(orphans), 'facts': facts or {}}, f)
         os.replace(tmp, path)
     except Exception:
         pass
@@ -1241,6 +1326,9 @@ def enumerate_cached(svc, session, artist_id, credited, max_albums, artist_filte
         if current is not None and current == (cached.get('album_ids') or []):
             _TITLES.update(cached.get('titles') or {})
             _ORPHAN_ISRCS.update(cached.get('orphans') or [])
+            for isrc, facts in (cached.get('facts') or {}).items():  # absent in caches written before 2026-12-22
+                _FACTS[(svc, cached['out'][isrc][0])] = tuple(facts)
+                _ISRC_FACTS.setdefault(isrc, tuple(facts))
             for row in cached.get('prerelease') or []:
                 _PRERELEASE.append(tuple(row))
             log(f'  {svc}: {len(cached["out"])} recordings (cache hit, fresh -> no track calls)')
@@ -1261,7 +1349,8 @@ def enumerate_cached(svc, session, artist_id, credited, max_albums, artist_filte
         log(f'  {svc}: incomplete enumeration -> not cached (next run will read it again)')
         return out
     _write_enum_cache(path, out, titles_delta, pre_delta, album_ids,
-                      sorted(_ORPHAN_ISRCS - o_before))
+                      sorted(_ORPHAN_ISRCS - o_before),
+                      {i: _FACTS[(svc, c[0])] for i, c in out.items() if (svc, c[0]) in _FACTS})
     return out
 
 
@@ -1550,7 +1639,11 @@ def _deezer_account(core, path):
     if not tr:
         return None
     pulled = (tr.get('RIGHTS') or {}).get('STREAM_SUB_AVAILABLE') is False
+    explicit = tr.get('EXPLICIT_LYRICS')
     return {'id': tr.get('SNG_ID'), 'isrc': _u(tr.get('ISRC')), 'title': tr.get('SNG_TITLE'),
+            'title_short': tr.get('SNG_TITLE'), 'title_version': tr.get('VERSION'),
+            'duration': tr.get('DURATION'),
+            'explicit_lyrics': None if explicit is None else str(explicit) == '1',
             'readable': not pulled and str(tr.get('FILESIZE_FLAC', '')) != '0',
             'artist': {'id': tr.get('ART_ID'), 'name': tr.get('ART_NAME')},
             'contributors': [{'id': a.get('ART_ID'), 'name': a.get('ART_NAME')}
@@ -1661,6 +1754,7 @@ def _apple_isrc_fetch(core, isrcs):
         for s in eds[:_APPLE_EDITIONS]:
             at = s.get('attributes') or {}
             _note_song(isrc, at.get('artistName'), at.get('name'), album=at.get('albumName'))
+            _note_apple(s, isrc)
     from concurrent.futures import ThreadPoolExecutor
     jobs = [(isrc, s) for isrc, eds in songs.items() for s in eds[:_APPLE_EDITIONS]]
     with ThreadPoolExecutor(8) as ex:
@@ -1817,6 +1911,7 @@ def _tidal_account_isrc(core, isrc):
     for it in items or []:
         bd, sr = tidal_quality(it.get('audioQuality'))
         if it.get('id') is not None and bd and it.get('streamReady') is not False:
+            _note_tidal(it, isrc)
             if best is None or (bd, sr) > best[1:]:
                 best = (str(it['id']), bd, sr)
     return best
@@ -1846,6 +1941,10 @@ def probe_isrc(core, service, isrc):
             _CAND_NAMES[('deezer', up)] = [(r.get('artist') or {}).get('name') or ''] + [
                 c.get('name') or '' for c in r.get('contributors') or []] + _title_feats(
                 r.get('title'), (r.get('album') or {}).get('title'))
+            short = r.get('title_short')
+            _note_facts('deezer', r['id'], up, (r.get('artist') or {}).get('name'), short or r.get('title'),
+                        r.get('title_version') if short else None, r.get('duration'), r.get('explicit_lyrics'),
+                        (r.get('album') or {}).get('title'))
             return (str(r['id']), *DEEZER_QUALITY)
         return None
     if service == 'qobuz':
@@ -1861,6 +1960,7 @@ def probe_isrc(core, service, isrc):
             bd = tr.get('maximum_bit_depth') or alb.get('maximum_bit_depth') or 16
             sr = tr.get('maximum_sampling_rate') or alb.get('maximum_sampling_rate') or 44.1
             if tr.get('id') is not None:
+                _note_qobuz(tr, up, alb)
                 _CAND_NAMES[('qobuz', up)] = [(tr.get('performer') or {}).get('name') or '',
                                               (alb.get('artist') or {}).get('name') or ''
                                               ] + _qobuz_performers(tr.get('performers')) + _title_feats(
@@ -2131,6 +2231,27 @@ def offers_upgrade(have, cand):
     except (TypeError, ValueError, IndexError):
         return False
     return offer[1] > 0 and offer[2] > 0 and offer > tuple(have.rank[:3])
+
+
+def fill_missing_facts(isrcs):
+    """Ask TIDAL's guest catalog (no account, 20 per request) for the songs no service
+    described in this run, e.g. those read from an older discography cache."""
+    todo = [i for i in isrcs if i not in _ISRC_FACTS]
+    if not todo or not (_TIDAL_GUEST['tok'] or _tidal_guest_auth()):
+        return
+    for n in range(0, len(todo), _TIDAL_ISRC_BATCH):
+        _tidal_guest_isrc_query(todo[n:n + _TIDAL_ISRC_BATCH])
+
+
+def same_song_copies(idx, isrc, cands, order):
+    """Library copies of this song under ANOTHER ISRC, by the downloader's own rule and
+    with the facts of the track it would download. [] when the facts are not known."""
+    from orpheus.library_dedup import song_matches
+    facts = _FACTS.get((order[0], str(cands[order[0]][0]))) or _ISRC_FACTS.get(isrc)
+    if not facts:
+        return []
+    artist, title, seconds, explicit, live = facts
+    return song_matches(idx, isrc, artist, title, explicit, seconds, live)
 
 
 DEEZER_QUALITY = (16, 44.1)      # the best Deezer serves
@@ -2734,6 +2855,15 @@ def main():
                 idx = None
 
         # ---- plan ----
+        library = {}       # isrc -> copies in the library under that same ISRC
+        if idx is not None:
+            for isrc in union:
+                try:
+                    library[isrc] = idx.candidates(isrc)
+                except Exception:
+                    library[isrc] = []
+            fill_missing_facts([i for i, have in library.items() if not have])
+        other_isrc = 0
         plan = []  # (isrc, ordered_services)
         no_source = 0
         upgrades = 0
@@ -2743,21 +2873,19 @@ def main():
             if not order:
                 no_source += 1
                 if any(s in cands for s in cfg['search_only_services']):
-                    try:
-                        if idx is not None and idx.candidates(isrc):
-                            continue          # already in the library: nothing to report
-                    except Exception:
-                        pass
+                    if library.get(isrc):
+                        continue              # already in the library: nothing to report
                     only_search.append((isrc, cands))
                 continue
             if args.exact and target == 'hires' and cands[order[0]][1] < 24:
                 continue  # exact hi-res requested, none available
             if idx is not None:
                 try:
-                    have = idx.candidates(isrc)
+                    have = library[isrc] or same_song_copies(idx, isrc, cands, order)
                     if have:
                         if not (upgrade and target != 'lossless' and offers_upgrade(have[0], cands[order[0]])):
                             skipped_have += 1
+                            other_isrc += not library[isrc]
                             continue
                         upgrades += 1
                 except Exception:
@@ -2771,7 +2899,8 @@ def main():
             plan = plan[:args.limit]
 
         log(f'\nTo download: {len(plan)}{f" (quality upgrades: {upgrades})" if upgrades else ""}   |   '
-            f'already in library: {skipped_have}   |   '
+            f'already in library: {skipped_have}'
+            f'{f" ({other_isrc} under another ISRC)" if other_isrc else ""}   |   '
             f'no FLAC source: {no_source}')
         if only_search:
             log(f'  found only on {"/".join(cfg["search_only_services"])} (not downloaded from there): '
