@@ -90,6 +90,9 @@ def fresh_run(monkeypatch):
     monkeypatch.setattr(abq, '_DEEZER_PUBLIC_FAILS', {'n': 0})
     monkeypatch.setattr(abq, '_DEEZER_ROWS', {})
     monkeypatch.setattr(abq, '_SONGS', {})
+    monkeypatch.setattr(abq, '_SONG_ALBUMS', {})
+    monkeypatch.setattr(abq, '_DEEZER_ALBUMS_READ', set())
+    monkeypatch.setattr(abq, '_tidal_guest_get', lambda path: None)
     # No other service knows the song unless a test says so.
     monkeypatch.setattr(abq, '_tidal_guest_isrc', lambda isrc: None)
     monkeypatch.setattr(abq, '_apple_isrc_fetch', lambda core, isrcs: None)
@@ -159,15 +162,22 @@ def gw_row(isrc, tid='99', **extra):
 
 
 class Account:
-    def __init__(self, *rows, logged_in=True):
+    def __init__(self, *rows, logged_in=True, albums=None):
         self.rows, self.logged_in, self.queries = rows, logged_in, []
+        self.albums, self.opened = albums or {}, []      # {(id, title): [rows]}
 
     def is_authenticated(self):
         return self.logged_in
 
     def search(self, query, kind, start, nb):
         self.queries.append(query)
+        if kind == 'album':
+            return {'data': [{'ALB_ID': i, 'ALB_TITLE': t} for i, t in self.albums]}
         return {'data': list(self.rows)}
+
+    def get_album(self, aid):
+        self.opened.append(aid)
+        return {'SONGS': {'data': next(v for (i, _t), v in self.albums.items() if i == aid)}}
 
     def get_track_data(self, tid):
         return gw_row('BYID', tid)
@@ -243,3 +253,40 @@ def test_public_answer_never_touches_the_account(own_session):
     assert abq.probe_isrc(account_core(acc), 'deezer', 'GONE') is None
     assert abq.probe_isrc(account_core(acc), 'deezer', 'HERE') == ('1', 16, 44.1)
     assert acc.queries == []
+
+
+def test_song_hidden_by_the_search_is_found_in_its_album(public_down):
+    abq._note_song('RIGHT', 'Ana', 'Song', album='Best Of (Deluxe) - Single')
+    abq._note_song('SECOND', 'Ana', 'Other', album='Best Of')
+    acc = Account(gw_row('OTHER'), albums={('1', 'Unrelated'): [], ('2', 'Best Of (Remastered)'): [
+        gw_row('RIGHT', '20'), gw_row('SECOND', '21')]})
+    core = account_core(acc)
+    assert abq.probe_isrc(core, 'deezer', 'RIGHT') == ('20', 16, 44.1)
+    assert acc.queries == ['Ana Song', 'Ana Best Of'] and acc.opened == ['2']
+    assert abq.probe_isrc(core, 'deezer', 'SECOND') == ('21', 16, 44.1)
+    assert len(acc.queries) == 2                # the whole album is remembered
+
+
+def test_album_search_is_bounded(public_down):
+    for n in range(5):
+        abq._note_song('RIGHT', 'Ana', 'Song', album=f'Hits {n}')
+    acc = Account(albums={(str(i), f'Hits {n} {i}'): [gw_row('OTHER')] for i in range(9) for n in (0,)})
+    assert abq.probe_isrc(account_core(acc), 'deezer', 'RIGHT') is None
+    assert len(acc.opened) == abq._DEEZER_ALBUM_PAGES
+    assert len(acc.queries) <= 1 + abq._DEEZER_ALBUM_NAMES
+
+
+def test_album_title_can_come_from_tidal(public_down, monkeypatch):
+    abq._note_song('RIGHT', 'Ana', 'Song')
+    monkeypatch.setattr(abq, '_tidal_guest_get', lambda path: {'included': [
+        {'type': 'albums', 'attributes': {'title': 'Best Of'}}]})
+    acc = Account(albums={('2', 'Best Of'): [gw_row('RIGHT', '20')]})
+    assert abq.probe_isrc(account_core(acc), 'deezer', 'RIGHT') == ('20', 16, 44.1)
+
+
+def test_albums_with_the_same_title_are_opened_first(public_down):
+    abq._note_song('RIGHT', 'Ana', 'Song', album='Tape')
+    acc = Account(albums={('1', 'Tape (Instrumentals)'): [], ('2', 'Tape (Edited)'): [],
+                          ('3', 'Tape (Live)'): [], ('4', 'Tape'): [gw_row('RIGHT', '20')]})
+    assert abq.probe_isrc(account_core(acc), 'deezer', 'RIGHT') == ('20', 16, 44.1)
+    assert acc.opened == ['4']

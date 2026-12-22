@@ -457,6 +457,7 @@ def _report_failed_albums(service, failed):
 _PRERELEASE = []  # list of (service, isrc, available_from, title)
 _TITLES = {}      # isrc -> track title, captured during enumeration for the pendientes log
 _SONGS = {}       # isrc -> (artist, title) as some service lists it, for services searched by text
+_SONG_ALBUMS = {} # isrc -> album titles the services list it on, same use
 # Recordings a service lists for the artist but cannot serve (pulled from TIDAL): it is
 # not offered as their source, but they are still looked up on the other services.
 _ORPHAN_ISRCS = set()
@@ -1422,15 +1423,17 @@ def _deezer_http(core=None):
 
 # Deezer announced (Dec 2026) that api.deezer.com stops answering without a login in
 # January 2027. The account API (gw-light, the one that downloads) has no ISRC lookup,
-# so when the public API fails a recording is searched there by artist + title and
-# accepted only when its ISRC is exactly the one asked for.
+# so when the public API fails a recording is searched there by artist + title, then by
+# album, and accepted only when its ISRC is exactly the one asked for.
 _DEEZER_PUBLIC_MAX_FAILS = 3   # failed lookups in a row before giving up on it for this run
 _DEEZER_PUBLIC_FAILS = {'n': 0}
 _DEEZER_ROWS = {}   # ISRC -> gw-light track row (from a Deezer link or a search) | None (not found)
 
 
-def _note_song(isrc, artist, title, version=None):
-    """Remember how a service names this recording (see _SONGS)."""
+def _note_song(isrc, artist, title, version=None, album=None):
+    """Remember how a service names this recording and its album (see _SONGS)."""
+    if isrc and album:
+        _SONG_ALBUMS.setdefault(isrc.strip().upper(), []).append(album)
     if isrc and artist and title:
         if version and version.lower() not in title.lower():
             title = f'{title} ({version})'
@@ -1446,6 +1449,62 @@ def _song_name(core, isrc):
     if isrc not in _SONGS and 'qobuz' in getattr(core, '_modules', {}):
         probe_isrc(core, 'qobuz', isrc)
     return _SONGS.get(isrc)
+
+
+_DEEZER_ALBUMS_READ = set()      # Deezer album ids whose tracks are already in _DEEZER_ROWS
+_DEEZER_ALBUM_NAMES = 2          # album titles tried per recording
+_DEEZER_ALBUM_PAGES = 3          # albums opened per recording
+
+
+def _album_name(title):
+    """Album title without the edition: 'X (Deluxe) - Single' -> 'X'."""
+    bare = re.sub(r'\s*[(\[].*?[)\]]', '', title or '')
+    return re.sub(r'\s+-\s+(single|ep)\s*$', '', bare, flags=re.I).strip() or (title or '').strip()
+
+
+def _song_albums(core, isrc):
+    """Distinct album titles of a recording, asking the other services for them."""
+    _apple_isrc_fetch(core, [isrc])
+    if isrc not in _SONG_ALBUMS and 'qobuz' in getattr(core, '_modules', {}):
+        probe_isrc(core, 'qobuz', isrc)
+    names = list(_SONG_ALBUMS.get(isrc) or [])
+    if len({_album_name(n).casefold() for n in names}) < _DEEZER_ALBUM_NAMES:
+        j = _tidal_guest_get('/tracks?' + urlencode([('countryCode', _TIDAL_CC), ('include', 'albums'),
+                                                     ('filter[isrc]', isrc)], safe='[]')) or {}
+        names += [(x.get('attributes') or {}).get('title') or '' for x in j.get('included') or []
+                  if x.get('type') == 'albums']
+    return list({n.casefold(): n for n in map(_album_name, names) if n}.values())
+
+
+def _deezer_row_by_album(core, s, isrc, artist):
+    """The track with this ISRC from the albums it belongs to. Deezer's track search shows
+    one version of a song; the album listing has the others. (row | None, search failed)"""
+    opened = 0
+    for name in _song_albums(core, isrc)[:_DEEZER_ALBUM_NAMES]:
+        res = call_timeout(lambda name=name: s.search(f'{artist} {name}', 'album', 0, 20), 45,
+                           default=None, label=f'deezer album search {isrc}')
+        if res is None:
+            return None, True
+        # the same title first: '(Instrumentals)' or '(Edited)' editions rank high in the search
+        for alb in sorted(res.get('data') or [],
+                          key=lambda a: (a.get('ALB_TITLE') or '').strip().casefold() != name.casefold()):
+            aid, found = str(alb.get('ALB_ID') or ''), _album_name(alb.get('ALB_TITLE')).casefold()
+            if not aid or aid in _DEEZER_ALBUMS_READ or not found or not (
+                    found in name.casefold() or name.casefold() in found):
+                continue
+            if opened == _DEEZER_ALBUM_PAGES:
+                return None, False
+            opened += 1
+            page = call_timeout(lambda aid=aid: s.get_album(aid), 30, default=None, label=f'deezer album {aid}')
+            if page is None:
+                return None, True
+            _DEEZER_ALBUMS_READ.add(aid)
+            for tr in (page.get('SONGS') or {}).get('data') or []:
+                if _u(tr.get('ISRC')) and not _DEEZER_ROWS.get(_u(tr.get('ISRC'))):
+                    _DEEZER_ROWS[_u(tr.get('ISRC'))] = tr
+            if _DEEZER_ROWS.get(isrc):
+                return _DEEZER_ROWS[isrc], False
+    return None, False
 
 
 def _deezer_account_row(core, isrc):
@@ -1467,8 +1526,10 @@ def _deezer_account_row(core, isrc):
             if _u(tr.get('ISRC')) == isrc:
                 _DEEZER_ROWS[isrc] = tr
                 return tr
-    _DEEZER_ROWS[isrc] = None
-    return None
+    row, failed = _deezer_row_by_album(core, s, isrc, artist)
+    if not failed:
+        _DEEZER_ROWS[isrc] = row
+    return row
 
 
 def _deezer_account(core, path):
@@ -1597,9 +1658,9 @@ def _apple_isrc_fetch(core, isrcs):
     if songs is None:
         return  # lookup failed: leave uncached, probes answer None
     for isrc, eds in songs.items():
-        for s in eds[:1]:
+        for s in eds[:_APPLE_EDITIONS]:
             at = s.get('attributes') or {}
-            _note_song(isrc, at.get('artistName'), at.get('name'))
+            _note_song(isrc, at.get('artistName'), at.get('name'), album=at.get('albumName'))
     from concurrent.futures import ThreadPoolExecutor
     jobs = [(isrc, s) for isrc, eds in songs.items() for s in eds[:_APPLE_EDITIONS]]
     with ThreadPoolExecutor(8) as ex:
@@ -1795,7 +1856,8 @@ def probe_isrc(core, service, isrc):
             if (tr.get('isrc') or '').strip().upper() != up:
                 continue
             alb = tr.get('album') or {}
-            _note_song(up, (tr.get('performer') or {}).get('name'), tr.get('title'), tr.get('version'))
+            _note_song(up, (tr.get('performer') or {}).get('name'), tr.get('title'), tr.get('version'),
+                       album=alb.get('title'))
             bd = tr.get('maximum_bit_depth') or alb.get('maximum_bit_depth') or 16
             sr = tr.get('maximum_sampling_rate') or alb.get('maximum_sampling_rate') or 44.1
             if tr.get('id') is not None:
