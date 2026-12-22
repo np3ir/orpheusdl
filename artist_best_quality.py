@@ -1846,7 +1846,7 @@ def probe_isrc(core, service, isrc):
             _CAND_NAMES[('deezer', up)] = [(r.get('artist') or {}).get('name') or ''] + [
                 c.get('name') or '' for c in r.get('contributors') or []] + _title_feats(
                 r.get('title'), (r.get('album') or {}).get('title'))
-            return (str(r['id']), 16, 44.1)  # Deezer FLAC = 16/44.1
+            return (str(r['id']), *DEEZER_QUALITY)
         return None
     if service == 'qobuz':
         res = call_timeout(lambda: core.session('qobuz').search('track', isrc, limit=3),
@@ -2131,6 +2131,16 @@ def offers_upgrade(have, cand):
     except (TypeError, ValueError, IndexError):
         return False
     return offer[1] > 0 and offer[2] > 0 and offer > tuple(have.rank[:3])
+
+
+DEEZER_QUALITY = (16, 44.1)      # the best Deezer serves
+
+
+def deezer_can_win(cands, target, prefer):
+    """False when a service we download from already beats CD quality, so Deezer could
+    not be picked. A failed download still looks Deezer up in the fallback."""
+    return target == 'lossless' or not any(
+        tuple(cands[s][1:3]) > DEEZER_QUALITY for s in prefer if s in cands)
 
 
 def choose_service(cands, target, prefer, spread=None):
@@ -2688,14 +2698,20 @@ def main():
                 _tidal_guest_isrc_fetch(sorted(isrcs))  # 20 ISRCs per guest request
             if 'applemusic' in active:
                 _apple_isrc_fetch(core, isrcs)          # 25 ISRCs per catalog request
+            spared = 0
             for i, isrc in enumerate(sorted(isrcs), 1):
-                for svc in active:
+                for svc in sorted(active, key=lambda s: s == 'deezer'):   # Deezer last: it may not be needed
+                    if svc == 'deezer' and not deezer_can_win(union.get(isrc, {}), target, prefer):
+                        spared += 1
+                        continue
                     cand = probe_isrc(core, svc, isrc)
                     if cand:
                         union.setdefault(isrc, {})[svc] = cand
                 if len(isrcs) > 25 and i % 25 == 0:
                     log(f'  probed {i}/{len(isrcs)} ISRCs across services...')
             log(f'\nChecked {len(union)}/{len(isrcs)} recording(s) available on {", ".join(active)}')
+            if spared:
+                log(f'  Deezer not asked for {spared} recording(s) another service has above CD quality')
 
         refine_tidal_quality(union)
 

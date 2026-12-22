@@ -488,3 +488,20 @@ def test_a_service_whose_login_fails_is_skipped_not_fatal(monkeypatch):
     import pytest
     with pytest.raises(RuntimeError):
         core.module('deezer')                                   # callers that insist still see the error
+
+
+@pytest.mark.parametrize("cands,target,expected", [
+    ({'tidal': ('1', 24, 96)}, 'best', False),
+    ({'qobuz': ('1', 16, 48)}, 'hires', False),
+    ({'applemusic': ('1', 16, 44.1)}, 'best', True),     # a tie: Deezer takes its share
+    ({'tidal': ('1', 24, 96)}, 'lossless', True),        # every FLAC ties at 16-bit
+    ({'spare': ('1', 24, 96)}, 'best', True),            # search-only: never downloaded from
+    ({}, 'best', True),
+])
+def test_deezer_is_asked_only_when_it_can_be_picked(cands, target, expected):
+    prefer = ['tidal', 'deezer', 'qobuz', 'applemusic']
+    assert abq.deezer_can_win(cands, target, prefer) is expected
+    # and skipping it never changes the pick
+    if not expected:
+        pick = abq.choose_service({**cands, 'deezer': ('9', 16, 44.1)}, target, prefer, 'ISRC')[0]
+        assert pick == abq.choose_service(cands, target, prefer, 'ISRC')[0]
