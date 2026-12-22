@@ -85,6 +85,16 @@ def test_backoff_grows():
 abq = pytest.importorskip('artist_best_quality')
 
 
+@pytest.fixture(autouse=True)
+def fresh_run(monkeypatch):
+    monkeypatch.setattr(abq, '_DEEZER_PUBLIC_FAILS', {'n': 0})
+    monkeypatch.setattr(abq, '_DEEZER_ROWS', {})
+    monkeypatch.setattr(abq, '_SONGS', {})
+    # No other service knows the song unless a test says so.
+    monkeypatch.setattr(abq, '_tidal_guest_isrc', lambda isrc: None)
+    monkeypatch.setattr(abq, '_apple_isrc_fetch', lambda core, isrcs: None)
+
+
 class FakeSession(requests.Session):
     def __init__(self, *responses):
         super().__init__()
@@ -139,3 +149,97 @@ def test_artist_id_by_isrc(own_session):
     own_session(resp({'id': 42, 'artist': {'id': 27}}))
     core, _ = core_with_logged_in_deezer()
     assert abq._artist_id_by_isrc(core, 'deezer', 'X') == '27'
+
+
+# --- the public API stops answering: the account finds the exact ISRC ------- #
+def gw_row(isrc, tid='99', **extra):
+    return dict({'SNG_ID': tid, 'ISRC': isrc, 'SNG_TITLE': 'Song', 'ART_ID': '7', 'ART_NAME': 'Ana',
+                 'ARTISTS': [{'ART_ID': '7', 'ART_NAME': 'Ana'}, {'ART_ID': '8', 'ART_NAME': 'Leo'}],
+                 'ALB_ID': '5', 'ALB_TITLE': 'Album', 'FILESIZE_FLAC': '1000'}, **extra)
+
+
+class Account:
+    def __init__(self, *rows, logged_in=True):
+        self.rows, self.logged_in, self.queries = rows, logged_in, []
+
+    def is_authenticated(self):
+        return self.logged_in
+
+    def search(self, query, kind, start, nb):
+        self.queries.append(query)
+        return {'data': list(self.rows)}
+
+    def get_track_data(self, tid):
+        return gw_row('BYID', tid)
+
+
+@pytest.fixture
+def public_down(monkeypatch):
+    calls = []
+
+    def fail(path, http=None):
+        calls.append(path)
+        raise dp.DeezerLookupError(f'{path}: closed')
+    monkeypatch.setattr(dp, 'get', fail)
+    return calls
+
+
+def account_core(account):
+    return SimpleNamespace(session=lambda name: account)
+
+
+def test_account_search_accepts_only_the_exact_isrc(public_down):
+    abq._note_song('RIGHT', 'Ana', 'Song', 'Live')
+    acc = Account(gw_row('OTHER', '1'), gw_row('RIGHT', '2'))
+    assert abq.probe_isrc(account_core(acc), 'deezer', 'right') == ('2', 16, 44.1)
+    assert acc.queries == ['Ana Song (Live)']
+    assert abq._CAND_NAMES[('deezer', 'RIGHT')][:3] == ['Ana', 'Ana', 'Leo']
+    assert abq._artist_id_by_isrc(account_core(acc), 'deezer', 'RIGHT') == '7'
+    assert len(acc.queries) == 1                # remembered for the rest of the run
+
+
+def test_account_search_without_a_match_is_none(public_down):
+    abq._note_song('RIGHT', 'Ana', 'Song (Live)')
+    acc = Account(gw_row('OTHER'))
+    assert abq.probe_isrc(account_core(acc), 'deezer', 'RIGHT') is None
+    assert acc.queries == ['Ana Song (Live)', 'Ana Song']
+
+
+@pytest.mark.parametrize('extra', [{'FILESIZE_FLAC': '0'}, {'RIGHTS': {'STREAM_SUB_AVAILABLE': False}}])
+def test_account_match_that_cannot_be_downloaded_is_skipped(public_down, extra):
+    abq._note_song('RIGHT', 'Ana', 'Song')
+    assert abq.probe_isrc(account_core(Account(gw_row('RIGHT', **extra))), 'deezer', 'RIGHT') is None
+
+
+def test_deezer_link_songs_need_no_search(public_down):
+    acc = Account()
+    acc.get_album = lambda aid: {'SONGS': {'data': [gw_row('INLINK', '3')]}}
+    core = account_core(acc)
+    assert abq._album_isrcs(core, 'deezer', '1') == {'INLINK'}
+    assert abq.probe_isrc(core, 'deezer', 'INLINK') == ('3', 16, 44.1)
+    assert abq.source_isrcs(core, 'deezer', 'track', '3') == {'BYID'}
+    assert acc.queries == []
+
+
+def test_no_account_or_unknown_song_never_searches(public_down):
+    abq._note_song('RIGHT', 'Ana', 'Song')
+    out = Account(gw_row('RIGHT'), logged_in=False)
+    assert abq.probe_isrc(account_core(out), 'deezer', 'RIGHT') is None
+    acc = Account(gw_row('NONAME'))
+    assert abq.probe_isrc(account_core(acc), 'deezer', 'NONAME') is None
+    assert out.queries == acc.queries == []
+
+
+def test_public_api_is_dropped_after_repeated_failures(public_down):
+    for i in range(6):
+        abq.probe_isrc(account_core(Account()), 'deezer', f'X{i}')
+    assert len(public_down) == abq._DEEZER_PUBLIC_MAX_FAILS
+
+
+def test_public_answer_never_touches_the_account(own_session):
+    own_session(api_error(800), resp({'id': 1, 'artist': {'id': 2}}))
+    abq._note_song('GONE', 'Ana', 'Song')
+    acc = Account(gw_row('GONE'))
+    assert abq.probe_isrc(account_core(acc), 'deezer', 'GONE') is None
+    assert abq.probe_isrc(account_core(acc), 'deezer', 'HERE') == ('1', 16, 44.1)
+    assert acc.queries == []

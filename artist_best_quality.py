@@ -456,6 +456,7 @@ def _report_failed_albums(service, failed):
 # they can be revisited after their release date.
 _PRERELEASE = []  # list of (service, isrc, available_from, title)
 _TITLES = {}      # isrc -> track title, captured during enumeration for the pendientes log
+_SONGS = {}       # isrc -> (artist, title) as some service lists it, for services searched by text
 # Recordings a service lists for the artist but cannot serve (pulled from TIDAL): it is
 # not offered as their source, but they are still looked up on the other services.
 _ORPHAN_ISRCS = set()
@@ -762,6 +763,7 @@ def _tidal_guest_isrc_query(isrcs):
             _TIDAL_TRACK_NAMES[str(t['id'])] = [names.get(a.get('id')) or '' for a in arts
                                                ] + _title_feats(at.get('title'), at.get('version'))
             art_id = str(arts[0]['id']) if arts and arts[0].get('id') else None
+            _note_song(isrc, names.get(arts[0].get('id')) if arts else None, at.get('title'), at.get('version'))
             avail = at.get('availability')  # None: unknown (absent field), see _TIDAL_UNSURE
             out.setdefault(isrc, []).append((str(t['id']), bd, sr, art_id,
                                              None if avail is None else 'STREAM' in avail))
@@ -1418,14 +1420,98 @@ def _deezer_http(core=None):
     return _DEEZER_HTTP
 
 
-def _deezer_public(core, path, what):
-    """Deezer public-API GET. Returns the body, None if Deezer says 'no data' (800),
-    or None with a visible warning if the lookup failed after retries."""
-    try:
-        return deezer_public.get(path, http=_deezer_http(core))
-    except deezer_public.DeezerLookupError as e:
-        log(f'  ⚠️ deezer: {what} lookup FAILED ({e}) -> Deezer not considered for it')
+# Deezer announced (Dec 2026) that api.deezer.com stops answering without a login in
+# January 2027. The account API (gw-light, the one that downloads) has no ISRC lookup,
+# so when the public API fails a recording is searched there by artist + title and
+# accepted only when its ISRC is exactly the one asked for.
+_DEEZER_PUBLIC_MAX_FAILS = 3   # failed lookups in a row before giving up on it for this run
+_DEEZER_PUBLIC_FAILS = {'n': 0}
+_DEEZER_ROWS = {}   # ISRC -> gw-light track row (from a Deezer link or a search) | None (not found)
+
+
+def _note_song(isrc, artist, title, version=None):
+    """Remember how a service names this recording (see _SONGS)."""
+    if isrc and artist and title:
+        if version and version.lower() not in title.lower():
+            title = f'{title} ({version})'
+        _SONGS.setdefault(isrc.strip().upper(), (artist, title))
+
+
+def _song_name(core, isrc):
+    """(artist, title) of a recording, asking the other services if none named it yet."""
+    if isrc not in _SONGS:
+        _tidal_guest_isrc(isrc)
+    if isrc not in _SONGS:
+        _apple_isrc_fetch(core, [isrc])
+    if isrc not in _SONGS and 'qobuz' in getattr(core, '_modules', {}):
+        probe_isrc(core, 'qobuz', isrc)
+    return _SONGS.get(isrc)
+
+
+def _deezer_account_row(core, isrc):
+    """gw-light row of the track with exactly this ISRC, searched with the account."""
+    if isrc in _DEEZER_ROWS:
+        return _DEEZER_ROWS[isrc]
+    name = _song_name(core, isrc)
+    if not name:
         return None
+    s = core.session('deezer')
+    artist, title = name
+    bare = re.sub(r'\s*[(\[].*?[)\]]', '', title).strip()   # services word versions differently
+    for t in dict.fromkeys(x for x in (title, bare) if x):
+        res = call_timeout(lambda t=t: s.search(f'{artist} {t}', 'track', 0, 100), 45,
+                           default=None, label=f'deezer search {isrc}')
+        if res is None:
+            return None          # the search failed: not "absent", so not remembered
+        for tr in res.get('data') or []:
+            if _u(tr.get('ISRC')) == isrc:
+                _DEEZER_ROWS[isrc] = tr
+                return tr
+    _DEEZER_ROWS[isrc] = None
+    return None
+
+
+def _deezer_account(core, path):
+    """The account's answer to a public-API '/track/<id>' or '/track/isrc:<ISRC>' path,
+    with the public field names abq reads. None when there is no login or no match."""
+    try:
+        s = core.session('deezer')
+        if not s or not s.is_authenticated():
+            return None
+        ref = path.rsplit('/', 1)[-1]
+        if ref.startswith('isrc:'):
+            tr = _deezer_account_row(core, _u(ref[5:]))
+        else:
+            tr = call_timeout(lambda: s.get_track_data(ref), 30, default=None, label=f'deezer track {ref}')
+    except Exception as e:
+        log(f'  deezer: account lookup failed ({e})')
+        return None
+    if not tr:
+        return None
+    pulled = (tr.get('RIGHTS') or {}).get('STREAM_SUB_AVAILABLE') is False
+    return {'id': tr.get('SNG_ID'), 'isrc': _u(tr.get('ISRC')), 'title': tr.get('SNG_TITLE'),
+            'readable': not pulled and str(tr.get('FILESIZE_FLAC', '')) != '0',
+            'artist': {'id': tr.get('ART_ID'), 'name': tr.get('ART_NAME')},
+            'contributors': [{'id': a.get('ART_ID'), 'name': a.get('ART_NAME')}
+                             for a in tr.get('ARTISTS') or []],
+            'album': {'id': tr.get('ALB_ID'), 'title': tr.get('ALB_TITLE')}}
+
+
+def _deezer_public(core, path, what):
+    """Deezer track lookup: the public API, or the account when that API fails.
+    Returns the body, or None if Deezer does not have it (a failed lookup is logged)."""
+    if _DEEZER_PUBLIC_FAILS['n'] < _DEEZER_PUBLIC_MAX_FAILS:
+        try:
+            body = deezer_public.get(path, http=_deezer_http(core))
+            _DEEZER_PUBLIC_FAILS['n'] = 0
+            return body
+        except deezer_public.DeezerLookupError as e:
+            _DEEZER_PUBLIC_FAILS['n'] += 1
+            log(f'  ⚠️ deezer: {what} lookup FAILED ({e}) -> searching it with your Deezer account')
+            if _DEEZER_PUBLIC_FAILS['n'] == _DEEZER_PUBLIC_MAX_FAILS:
+                log('  ⚠️ deezer: the public API is not answering -> using only your account for '
+                    'the rest of this run (finds most songs, not all)')
+    return _deezer_account(core, path)
 
 
 def _artist_id_by_isrc(core, service, isrc):
@@ -1510,6 +1596,10 @@ def _apple_isrc_fetch(core, isrcs):
                          label=f'applemusic ISRC lookup ({len(todo)})')
     if songs is None:
         return  # lookup failed: leave uncached, probes answer None
+    for isrc, eds in songs.items():
+        for s in eds[:1]:
+            at = s.get('attributes') or {}
+            _note_song(isrc, at.get('artistName'), at.get('name'))
     from concurrent.futures import ThreadPoolExecutor
     jobs = [(isrc, s) for isrc, eds in songs.items() for s in eds[:_APPLE_EDITIONS]]
     with ThreadPoolExecutor(8) as ex:
@@ -1705,6 +1795,7 @@ def probe_isrc(core, service, isrc):
             if (tr.get('isrc') or '').strip().upper() != up:
                 continue
             alb = tr.get('album') or {}
+            _note_song(up, (tr.get('performer') or {}).get('name'), tr.get('title'), tr.get('version'))
             bd = tr.get('maximum_bit_depth') or alb.get('maximum_bit_depth') or 16
             sr = tr.get('maximum_sampling_rate') or alb.get('maximum_sampling_rate') or 44.1
             if tr.get('id') is not None:
@@ -1862,6 +1953,7 @@ def _album_isrcs(core, service, album_id):
         for tr in (d.get('SONGS') or {}).get('data') or []:
             if _u(tr.get('ISRC')):
                 out.add(_u(tr.get('ISRC')))
+                _DEEZER_ROWS[_u(tr.get('ISRC'))] = tr
     return out
 
 
@@ -1892,6 +1984,7 @@ def _playlist_isrcs(core, service, playlist_id):
             for tr in items:
                 if _u(tr.get('ISRC')):
                     out.add(_u(tr.get('ISRC')))
+                    _DEEZER_ROWS[_u(tr.get('ISRC'))] = tr
             if len(items) < 500:
                 break
             start += len(items)
