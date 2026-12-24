@@ -8,11 +8,13 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
-from . import settingsfile
+from . import qobuz_login, settingsfile
 
 SERVICES = ('tidal', 'qobuz', 'deezer', 'spotify')
+QOBUZ_WAIT = 600         # seconds to sign in on the Qobuz page
 _LINK = re.compile(r'https://link\.tidal\.com/([A-Z0-9]+)')
 
 
@@ -24,6 +26,7 @@ class Accounts:
         self.checks_path = self.config_dir / 'aio_checks.json'
         self.orpheus_cmd = list(orpheus_cmd)
         self._tidal = None   # running TIDAL login process
+        self._qobuz_until = 0.0   # until when a Qobuz sign-in started here is expected back
 
     # -- settings ---------------------------------------------------------------
     def _read(self) -> dict:
@@ -33,10 +36,6 @@ class Accounts:
         settingsfile.update(self.settings_path,
                             lambda s: s.setdefault('modules', {}).setdefault(module, {}).update(values))
         self._forget_check(module)
-
-    def save_qobuz(self, username: str, password: str):
-        # a new login must not reuse the previous account's token
-        self._update('qobuz', username=username.strip(), password=password, user_id='', auth_token='')
 
     def save_deezer(self, email: str = '', password: str = '', arl: str = ''):
         arl = arl.strip()
@@ -60,14 +59,16 @@ class Accounts:
         if checks.pop(service, None) is not None:
             settingsfile.write_json(self.checks_path, checks)
 
-    def _tidal_logged_in(self) -> bool:
+    def _stored(self, module: str, name: str):
+        """What a module keeps of its own sign-in, or None."""
         try:
             from utils.utils import read_temporary_setting
-            sessions = read_temporary_setting(str(self.config_dir / 'loginstorage.bin'), 'tidal',
-                                              'custom_data', 'sessions') or {}
+            return read_temporary_setting(str(self.config_dir / 'loginstorage.bin'), module, 'custom_data', name)
         except Exception:
-            return False
-        return any(k != 'GUEST' for k in sessions)
+            return None
+
+    def _tidal_logged_in(self) -> bool:
+        return any(k != 'GUEST' for k in self._stored('tidal', 'sessions') or {})
 
     def status(self) -> dict:
         try:
@@ -77,7 +78,8 @@ class Accounts:
         q, d, sp = m.get('qobuz', {}), m.get('deezer', {}), m.get('spotify', {})
         have = {
             'tidal': self._tidal_logged_in(),
-            'qobuz': bool(q.get('username') and q.get('password')) or bool(q.get('user_id') and q.get('auth_token')),
+            # a saved password proves nothing: the module goes on as a guest when Qobuz refuses it
+            'qobuz': bool(q.get('auth_token') or self._stored('qobuz', 'token')),
             'deezer': bool(d.get('arl')) or bool(d.get('email') and d.get('password')),
             'spotify': bool(sp.get('username') or (sp.get('client_id') and sp.get('client_secret'))),
         }
@@ -110,6 +112,24 @@ class Accounts:
         checks[service] = {'ok': ok, 'message': message[:300]}
         settingsfile.write_json(self.checks_path, checks)
         return ok, message
+
+    # -- Qobuz sign-in in the browser -------------------------------------------
+    def qobuz_start(self, page_url: str) -> str:
+        url = qobuz_login.link(page_url)
+        self._qobuz_until = time.monotonic() + QOBUZ_WAIT
+        return url
+
+    def qobuz_finish(self, code: str) -> str:
+        """'' when signed in, else the i18n key of the reason. A code nobody asked for here
+        (a link from another site) is ignored."""
+        if time.monotonic() > self._qobuz_until:
+            return 'qobuz_expired'
+        self._qobuz_until = 0.0
+        try:
+            self._update('qobuz', **qobuz_login.finish(code))
+        except qobuz_login.QobuzLoginError as e:
+            return str(e)
+        return ''
 
     # -- TIDAL device login -----------------------------------------------------
     def tidal_start(self) -> dict:

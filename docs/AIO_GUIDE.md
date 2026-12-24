@@ -46,7 +46,7 @@ Basta con una. Mientras más cuentas tengas, más posibilidades hay de encontrar
 | Servicio | Qué pones |
 |---|---|
 | **TIDAL** | Pulsa "Conectar TIDAL", abre el enlace que aparece e inicia sesión allí. No escribes la contraseña en el programa. |
-| **Qobuz** | Tu correo (o usuario) y tu contraseña de Qobuz. |
+| **Qobuz** | Pulsa **Conectar Qobuz**, entra en la página de Qobuz y volverás al programa. |
 | **Deezer** | Tu correo y contraseña. Otra opción es el "ARL" (un código de la sesión de Deezer en el navegador). |
 | **Spotify** | Opcional. Solo sirve para leer enlaces y playlists de Spotify, no descarga de Spotify. |
 
@@ -139,7 +139,7 @@ One is enough. The more accounts you have, the better the chance of finding the 
 | Service | What you enter |
 |---|---|
 | **TIDAL** | Press "Connect TIDAL", open the link it shows and sign in there. You never type the password into the program. |
-| **Qobuz** | Your Qobuz email (or username) and password. |
+| **Qobuz** | Press **Connect Qobuz**, sign in on the Qobuz page and you will come back to the program. |
 | **Deezer** | Your email and password. You can use the "ARL" instead (a code from your Deezer browser session). |
 | **Spotify** | Optional. Only used to read Spotify links and playlists; nothing is downloaded from Spotify. |
 

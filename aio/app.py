@@ -6,15 +6,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from . import i18n, naming, settingsfile
-from .accounts import SERVICES, Accounts
+from .accounts import Accounts
 from .apple import ALL_SERVICES, Apple
 from .jobs import QUALITIES, JobQueue
+from .qobuz_login import QobuzLoginError
 from .security import LocalOnly
 
 HERE = Path(__file__).resolve().parent
@@ -86,6 +87,10 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
 
     @app.get('/', response_class=HTMLResponse)
     def home(request: Request):
+        # Qobuz sends the browser back here with a one-time code; the redirect takes it out of the address.
+        code = request.query_params.get('code_autorisation') or request.query_params.get('code')
+        if code:
+            return RedirectResponse(f'/cuentas?qobuz={app.state.accounts.qobuz_finish(code) or "ok"}', 303)
         st = app.state.accounts.status()
         any_account = any(st[s] == 'ok' for s in ('tidal', 'qobuz', 'deezer')) or \
             app.state.apple.status() == 'logged_in'
@@ -93,7 +98,9 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
 
     @app.get('/cuentas', response_class=HTMLResponse)
     def accounts_page(request: Request):
-        return render(request, 'cuentas')
+        result = request.query_params.get('qobuz', '')
+        reason = result if result in ('qobuz_expired', 'qobuz_refused', 'qobuz_no_subscription') else ''
+        return render(request, 'cuentas', qobuz_ok=result == 'ok', qobuz_reason=reason)
 
     @app.get('/apple', response_class=HTMLResponse)
     def apple_page(request: Request):
@@ -179,12 +186,19 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
     def tidal_poll():
         return {'state': app.state.accounts.tidal_poll()}
 
+    @app.post('/api/accounts/qobuz/start')
+    def qobuz_start(request: Request):
+        try:
+            return {'url': app.state.accounts.qobuz_start(f'http://localhost:{request.url.port or 80}')}
+        except QobuzLoginError as e:
+            raise HTTPException(502, str(e))
+
     @app.post('/api/accounts/{service}')
     def save_account(service: str, body: dict):
         a = app.state.accounts
-        if service not in SERVICES or service == 'tidal':
+        if service not in ('deezer', 'spotify'):
             raise HTTPException(404, 'unknown service')
-        fields = {'qobuz': ('username', 'password'), 'deezer': ('email', 'password', 'arl'),
+        fields = {'deezer': ('email', 'password', 'arl'),
                   'spotify': ('username', 'client_id', 'client_secret')}[service]
         values = {k: str(body.get(k) or '') for k in fields}
         getattr(a, f'save_{service}')(**values)

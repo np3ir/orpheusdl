@@ -69,6 +69,13 @@ if (page === 'cuentas') {
     if (r.ok && r.data.state === 'ok') say(msg, T.saved_ok, 'good'); else say(msg, T.saved_error, 'bad');
     refreshAccounts();
   }));
+  $('#qobuz-start').addEventListener('click', async ev => {
+    const btn = ev.target, msg = $('[data-service=qobuz] .msg');
+    btn.disabled = true; say(msg, T.saving);
+    const r = await api('POST', '/api/accounts/qobuz/start');
+    if (r.ok) { location.href = r.data.url; return; }
+    btn.disabled = false; say(msg, T[r.data.detail] || T.saved_error, 'bad');
+  });
   $('#tidal-start').addEventListener('click', async () => {
     const box = $('[data-service=tidal]'), msg = $('.msg', box);
     say(msg, T.saving);

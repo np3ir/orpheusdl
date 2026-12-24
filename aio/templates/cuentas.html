@@ -15,13 +15,12 @@
   <p class="msg" role="status"></p>
 </section>
 
-<form class="card account" data-service="qobuz">
+<section class="card" data-service="qobuz">
   <h2>Qobuz <span class="badge" data-status="qobuz"></span></h2>
-  <label>{{ t('username') }} <input name="username" autocomplete="off" required></label>
-  <label>{{ t('password') }} <input name="password" type="password" autocomplete="off" required></label>
-  <button type="submit">{{ t('save_button') }}</button>
-  <p class="msg" role="status"></p>
-</form>
+  <p>{{ t('qobuz_help') }}</p>
+  <button type="button" id="qobuz-start">{{ t('qobuz_button') }}</button>
+  <p class="msg{% if qobuz_ok %} good{% elif qobuz_reason %} bad{% endif %}" role="status">{% if qobuz_ok %}{{ t('saved_ok') }}{% elif qobuz_reason %}{{ t(qobuz_reason) }}{% endif %}</p>
+</section>
 
 <form class="card account" data-service="deezer">
   <h2>Deezer <span class="badge" data-status="deezer"></span></h2>
