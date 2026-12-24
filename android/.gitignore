@@ -1,0 +1,16 @@
+.venv/
+build/
+.gradle/
+.kotlin/
+local.properties
+app/src/main/assets/orpheus.zip
+out/
+__pycache__/
+.pytest_cache/
+.superpowers/
+signing/
+native/alac2flac/target/
+native/gamdl/gamdl/
+native/gamdl/pyandroid/
+native/gamdl/target/
+native/gamdl/wheels/

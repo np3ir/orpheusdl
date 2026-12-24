@@ -1,136 +1,114 @@
-"""Apple Music: the user's own APK -> Wrapper-v2 rootfs, then login / 2FA.
+"""Apple Music: sign-in with the user's own Apple Account, through gamdl 5.
 
-The image holds no Apple software. The user uploads Apple Music for Android
-3.6.0-beta-1109 (.apkm); prepare_rootfs.py checks it against Wrapper-v2's pinned
-hashes and builds the rootfs in the "apple" volume. The entrypoint starts wrapperd
-as soon as that rootfs exists; this module talks to it over 127.0.0.1."""
+gamdl keeps the login (never the password) in its own file inside the config volume,
+where the applemusic module and `gamdl` itself look for it. Apple may ask for a code:
+the sign-in then waits in a thread until the page sends it."""
+import asyncio
 import json
-import shutil
-import subprocess
-import time
-import urllib.error
-import urllib.request
+import queue
+import tempfile
+import threading
 from pathlib import Path
 
 ALL_SERVICES = ('qobuz', 'tidal', 'deezer', 'applemusic')
-SESSION_REL = Path('data/data/com.apple.android.music/files')
-WRONG_VERSION = ('This Apple Music file is not the supported version. '
-                 'Upload Apple Music for Android 3.6.0-beta-1109 (.apkm).')
-RESTORE_EVERY = 60  # seconds between automatic session restore attempts
+# The same lock as modules/applemusic: gamdl's login file has one user at a time.
+LOCK_PATH = Path(tempfile.gettempdir()) / 'orpheus-applemusic-gamdl.lock'
+
+
+def _enter(auth_path: Path, email: str, password: str, get_code) -> bool:
+    """Sign in to Apple; True when the account has Apple Music. Raises when refused."""
+    from gamdl.api import AppleMusicApi
+
+    async def enter():
+        async with await AppleMusicApi.from_apple_auth(
+                auth_path, get_credentials=lambda: (email, password), get_2fa_code=get_code,
+                sign_in_again=True) as api:
+            return bool(api.active_subscription)
+    return asyncio.run(enter())
+
+
+class _Attempt:
+    """One sign-in. `news` gets 'challenge' when Apple wants a code, then the result."""
+
+    def __init__(self, work, code_wait):
+        self.news, self._codes, self._wait = queue.Queue(), queue.Queue(), code_wait
+        self.wants_code = False
+        self.thread = threading.Thread(target=self._run, args=(work,), daemon=True)
+        self.thread.start()
+
+    def _run(self, work):
+        try:
+            result = work(self._code)
+        except Exception:      # gamdl's reasons may carry account details: only "error" leaves here
+            result = 'error'
+        self.wants_code = False
+        self.news.put(result)
+
+    def _code(self) -> str:
+        self.wants_code = True
+        self.news.put('challenge')
+        try:
+            return self._codes.get(timeout=self._wait)
+        except queue.Empty:
+            return ''
+        finally:
+            self.wants_code = False
+
+    def send(self, code: str):
+        self._codes.put(code)
 
 
 class Apple:
-    def __init__(self, data_dir: Path, wrapper_url: str = 'http://127.0.0.1:8080',
-                 prepare_cmd=('python3', '/srv/wrapper/tools/prepare_rootfs.py'),
-                 worker='/srv/wrapper/bin/apple-music-worker'):
-        self.data_dir = Path(data_dir)
-        self.apple_dir = self.data_dir / 'apple'
-        self.settings_path = self.data_dir / 'config' / 'settings.json'
-        self.url = wrapper_url.rstrip('/')
-        self.prepare_cmd, self.worker = list(prepare_cmd), worker
-        self._challenge_id = None
-        self._last_restore = 0.0
-
-    # -- APK --------------------------------------------------------------------
-    def install_apk(self, upload: Path) -> tuple[bool, str]:
-        """Build <apple>/rootfs from the upload; never leave a half-built rootfs.
-        The upload is always deleted. A reinstall keeps the existing Apple session."""
-        upload, root = Path(upload), self.apple_dir / 'rootfs'
-        tmp, old = self.apple_dir / 'rootfs.tmp', self.apple_dir / 'rootfs.old'
-        try:
-            shutil.rmtree(tmp, ignore_errors=True)
-            self.apple_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                p = subprocess.run([*self.prepare_cmd, '--apk', str(upload), '--worker', self.worker,
-                                    '--output', str(tmp)], stdin=subprocess.DEVNULL,
-                                   capture_output=True, text=True, timeout=600)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                shutil.rmtree(tmp, ignore_errors=True)
-                return False, f'Could not prepare Apple Music: {e}'
-            if p.returncode != 0:
-                shutil.rmtree(tmp, ignore_errors=True)
-                out = (p.stdout + p.stderr).strip()
-                if 'output must not exist' in out:
-                    return False, 'Could not prepare Apple Music: ' + out
-                return False, WRONG_VERSION
-            if root.exists():
-                session = root / SESSION_REL
-                if session.is_dir():
-                    shutil.rmtree(tmp / SESSION_REL, ignore_errors=True)
-                    shutil.copytree(session, tmp / SESSION_REL)
-                shutil.rmtree(old, ignore_errors=True)
-                root.rename(old)
-            tmp.rename(root)
-            shutil.rmtree(old, ignore_errors=True)
-            return True, 'Apple Music is ready.'
-        finally:
-            upload.unlink(missing_ok=True)
-
-    # -- wrapper HTTP -----------------------------------------------------------
-    def _call(self, method, path, body=None, timeout=15):
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.url + path, data=data, method=method,
-                                     headers={'Content-Type': 'application/json'} if data else {})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.status, json.loads(r.read() or b'{}')
-        except urllib.error.HTTPError as e:
-            try:
-                return e.code, json.loads(e.read() or b'{}')
-            except ValueError:
-                return e.code, {}
+    def __init__(self, data_dir: Path, enter=_enter, lock_path: Path = LOCK_PATH,
+                 lock_wait: float = 60, code_wait: float = 300):
+        config = Path(data_dir) / 'config'
+        self.settings_path = config / 'settings.json'
+        self.auth_path = config / '.gamdl' / 'apple-auth.json'   # gamdl's default: HOME is /data/config
+        self.signed_in = config / 'apple-signed-in'              # gamdl's file exists before Apple accepts
+        self._enter, self._lock_path = enter, Path(lock_path)
+        self._lock_wait, self._code_wait = lock_wait, code_wait
+        self._attempt = None
+        self._one = threading.Lock()
 
     def status(self) -> str:
-        """absent | starting | logged_out | logged_in | error"""
-        if not (self.apple_dir / 'rootfs').is_dir():
-            return 'absent'
+        """logged_out | logged_in"""
+        return 'logged_in' if self.signed_in.exists() and self.auth_path.exists() else 'logged_out'
+
+    def _work(self, email, password, get_code) -> str:
+        from filelock import FileLock, Timeout
         try:
-            code, s = self._call('GET', '/session', timeout=5)
-        except (OSError, ValueError):
-            return 'starting'
-        if code != 200:
-            return 'error'
-        if s.get('state') == 'authenticated':
-            return 'logged_in'
-        # wrapperd starts logged out even with a saved session: restore it (rate-limited)
-        if time.monotonic() - self._last_restore >= RESTORE_EVERY:
-            self._last_restore = time.monotonic()
-            try:
-                code, s = self._call('POST', '/session/restore', timeout=60)
-                if code == 200:
-                    return 'logged_in'
-            except (OSError, ValueError):
-                return 'starting'
-        return 'logged_out'
+            with FileLock(str(self._lock_path), timeout=self._lock_wait):
+                self.signed_in.unlink(missing_ok=True)
+                if not self._enter(self.auth_path, email, password, get_code):
+                    return 'no_subscription'
+                self.signed_in.touch()
+                return 'ok'
+        except Timeout:
+            return 'busy'
 
     def login(self, apple_id: str, password: str) -> str:
-        """ok | challenge | error. The password goes only to the local wrapper."""
-        try:
-            code, r = self._call('POST', '/session/login',
-                                 {'username': apple_id.strip(), 'password': password}, timeout=90)
-        except (OSError, ValueError):
-            return 'error'
-        if code == 202 and r.get('status') == 'challenge':
-            self._challenge_id = r.get('challenge_id')
-            return 'challenge'
-        return 'ok' if code == 200 else 'error'
+        """ok | challenge | busy | no_subscription | error. The password only goes to Apple."""
+        email = apple_id.strip()
+        with self._one:
+            if self._attempt and self._attempt.thread.is_alive():
+                self._attempt.send('')           # gives up the one still waiting for its code
+                self._attempt.thread.join(30)
+            self._attempt = _Attempt(lambda get_code: self._work(email, password, get_code), self._code_wait)
+            return self._news()
 
     def challenge(self, code: str) -> str:
-        """ok | challenge (another code needed) | error"""
-        if not self._challenge_id:
-            return 'error'
+        """ok | challenge (another code needed) | no_subscription | error"""
+        with self._one:
+            if not self._attempt or not self._attempt.wants_code:
+                return 'error'
+            self._attempt.send(code.strip())
+            return self._news()
+
+    def _news(self) -> str:
         try:
-            status, r = self._call('POST', '/session/challenge',
-                                   {'challenge_id': self._challenge_id, 'code': code.strip()}, timeout=90)
-        except (OSError, ValueError):
+            return self._attempt.news.get(timeout=self._lock_wait + 120)
+        except queue.Empty:
             return 'error'
-        if status == 202 and r.get('status') == 'challenge':
-            self._challenge_id = r.get('challenge_id')
-            return 'challenge'
-        if status == 200:
-            self._challenge_id = None
-            return 'ok'
-        return 'error'
 
     # -- downloads --------------------------------------------------------------
     def services(self) -> str | None:

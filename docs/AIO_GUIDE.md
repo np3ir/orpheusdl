@@ -54,15 +54,15 @@ Al pulsar "Guardar y probar", el programa comprueba la cuenta y te dice si funci
 
 ### 5. Apple Music (opcional, página "Apple Music")
 
-Para Apple Music necesitas tu propio archivo de la app **Apple Music para Android, versión exacta 3.6.0-beta-1109** (archivo `.apkm`).
-El programa no trae nada de Apple: lo prepara con tu archivo la primera vez.
+Necesitas una cuenta de Apple con Apple Music activo. No hay que subir ningún archivo.
 
-1. Pulsa "Subir y preparar" y elige el `.apkm`. Tarda alrededor de un minuto.
-   Si sale "no es la versión compatible", el archivo no es la 1109.
-2. Escribe tu Apple ID y contraseña, y pulsa "Iniciar sesión".
-3. Si Apple te manda un código de 6 dígitos, escríbelo y pulsa "Enviar código".
+1. Escribe tu Apple ID y contraseña, y pulsa "Iniciar sesión". La contraseña solo se usa para entrar y no se guarda.
+2. Si Apple te manda un código de 6 dígitos, escríbelo y pulsa "Enviar código". Tienes cinco minutos.
 
+Apple cuenta este programa como un dispositivo más de tu cuenta, y permite un máximo de 10.
 Si la sesión de Apple caduca, las descargas siguen con tus otros servicios. Vuelve a esta página para entrar otra vez.
+
+**Si vienes de la versión 1:** ya no hace falta el archivo `.apkm`. Tus otras cuentas se conservan, pero en Apple tienes que entrar de nuevo.
 
 ### 6. Descarga música (página "Inicio")
 
@@ -92,6 +92,10 @@ Lo que ya tienes no se vuelve a bajar.
 | Una cuenta dice "Error al entrar" | Revisa usuario y contraseña. Comprueba que la suscripción está activa. |
 | Quiero cambiar la carpeta de música | Borra el archivo `.env` de la carpeta del programa y vuelve a abrir Iniciar. Te la pregunta otra vez. |
 | El puerto 8765 está ocupado | En el archivo `.env` añade la línea `AIO_PORT=8766` y vuelve a abrir Iniciar. |
+
+### Aviso
+
+Este programa es solo para uso personal, educativo y de archivo. No está afiliado a Tidal, Qobuz, Deezer, Apple Music ni Spotify. Cada usuario debe asegurarse de cumplir los términos de servicio de esas plataformas y las leyes de derechos de autor de su país. Lo descargado es para uso personal y no se puede compartir ni redistribuir. El desarrollador no se hace responsable del mal uso de este programa.
 
 ---
 
@@ -143,15 +147,15 @@ When you press "Save and test", the program checks the account and tells you whe
 
 ### 5. Apple Music (optional, "Apple Music" page)
 
-For Apple Music you need your own copy of the **Apple Music for Android app, exact version 3.6.0-beta-1109** (an `.apkm` file).
-The program contains nothing from Apple: it prepares Apple Music from your file the first time.
+You need an Apple Account with an active Apple Music plan. There is no file to upload.
 
-1. Press "Upload and prepare" and choose the `.apkm`. It takes about a minute.
-   If it says "not the supported version", the file is not 1109.
-2. Enter your Apple ID and password and press "Sign in".
-3. If Apple sends a 6-digit code, type it and press "Send code".
+1. Enter your Apple ID and password and press "Sign in". The password is only used to sign in and is not kept.
+2. If Apple sends a 6-digit code, type it and press "Send code". You have five minutes.
 
+Apple counts this program as one more device of your account, and allows 10 at most.
 If the Apple session expires, downloads go on with your other services. Come back to this page to sign in again.
+
+**Coming from version 1:** the `.apkm` file is no longer needed. Your other accounts are kept, but you have to sign in to Apple again.
 
 ### 6. Download music ("Home" page)
 
@@ -181,3 +185,7 @@ Songs you already have are not downloaded again.
 | An account says "Sign-in failed" | Check username and password. Check that the subscription is active. |
 | I want another music folder | Delete the `.env` file in the program folder and open Iniciar again. It asks again. |
 | Port 8765 is busy | Add the line `AIO_PORT=8766` to the `.env` file and open Iniciar again. |
+
+### Warning
+
+This app is for personal, educational, and archival purposes only. It is not affiliated with Tidal, Qobuz, Deezer, Apple Music or Spotify. Users must ensure their use complies with those services' terms of service and all applicable local copyright laws. Downloaded content is for personal use and may not be shared or redistributed. The developer assumes no responsibility for misuse of this app.

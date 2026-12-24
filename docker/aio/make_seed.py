@@ -12,7 +12,5 @@ with open('/tmp/settings.house.json', encoding='utf-8') as f:
         s['global'].setdefault(section, {}).update(values)
 s['global']['general']['download_path'] = '/music/'
 s['global']['artist_best_quality']['library_root'] = '/music'
-am = s['modules']['applemusic']
-am.update(wrapper_url='http://127.0.0.1:8080', wsl_distro='', gamdl_path='gamdl')
 with open('settings.seed.json', 'w', encoding='utf-8') as f:
     json.dump(s, f, indent=4)

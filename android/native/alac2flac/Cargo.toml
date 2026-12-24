@@ -1,0 +1,16 @@
+[package]
+name = "alac2flac"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+libflac-sys = { version = "0.3", default-features = false, features = ["build-flac"] }
+symphonia = { version = "0.5", default-features = false, features = ["alac", "isomp4"] }
+
+[profile.release]
+lto = true
+strip = true

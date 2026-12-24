@@ -71,3 +71,9 @@ def test_settings_api_rejects_unknown_quality(client, dirs):
     (data / 'config' / 'settings.json').write_text('{}', encoding='utf-8')
     o = {**H, 'Origin': 'http://localhost:8765'}
     assert client.post('/api/settings', json={'quality': 'mp3'}, headers=o).status_code == 400
+
+
+@pytest.mark.parametrize('page', PAGES)
+def test_every_page_carries_the_warning(client, page):
+    assert 'uso personal, educativo y de archivo' in client.get(f'{page}?lang=es', headers=H).text
+    assert 'personal, educational, and archival purposes only' in client.get(f'{page}?lang=en', headers=H).text

@@ -84,7 +84,8 @@ function Install-Orpheus {
                 @{ Name='qobuz'; Repo='https://github.com/np3ir/orpheusdl-qobuz.git'; Branch='feat/rate-limit-flac-only' },
                 @{ Name='deezer'; Repo='https://github.com/np3ir/OrpheusDL-deezer.git'; Branch='feat/rate-limit-flac-only' },
                 @{ Name='tidal'; Repo='https://github.com/np3ir/orpheusdl-tidal.git'; Branch='feat/rate-limit-flac-only' },
-                @{ Name='spotify'; Repo='https://github.com/np3ir/orpheusdl-spotify.git'; Branch='codex/flac-only' }
+                @{ Name='spotify'; Repo='https://github.com/np3ir/orpheusdl-spotify.git'; Branch='codex/flac-only' },
+                @{ Name='applemusic'; Repo='https://github.com/np3ir/orpheusdl-applemusic.git'; Branch='main' }
             )
             foreach ($module in $modules) {
                 $destination = Join-Path 'modules' $module.Name
@@ -98,7 +99,7 @@ function Install-Orpheus {
                 }
                 $steps.Add("Module ready: $($module.Name)")
             }
-            Invoke-OrpheusChecked $python @('-m', 'pip', 'install', '-r', 'requirements-core.txt')
+            Invoke-OrpheusChecked $python @('-m', 'pip', 'install', '-r', 'requirements-core.txt', '-r', 'modules/applemusic/requirements.txt')
             Invoke-OrpheusChecked $python @('-m', 'pip', 'check')
             Invoke-OrpheusChecked $python @('orpheus.py', '--help')
             if ($abqAvailable) {

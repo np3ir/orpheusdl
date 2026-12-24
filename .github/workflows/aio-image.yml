@@ -1,14 +1,14 @@
 name: aio image
 
-# Tag aio-vX.Y.Z -> builds elvigilante-aio for amd64 + arm64 (native runners), checks each
-# image holds no Apple software, publishes it on GHCR + Docker Hub and attaches the
-# download zip (compose + launchers + LEEME) to the GitHub release.
+# Tag vX.Y.Z -> builds elvigilante-aio for amd64 + arm64 (native runners), checks each
+# image holds no Apple software, publishes it on GHCR + Docker Hub and adds the download
+# zip (compose + launchers + LEEME) to that tag's release.
+# Create the release as a DRAFT first (notes + the signed Android APK), then push the tag;
+# publish the draft when this workflow is green.
 # Manual run (workflow_dispatch) only builds and tests: nothing is published.
-# Wrapper-v2 binaries come from the release asset WRAPPER_RELEASE and are checked against
-# the committed docker/aio/wrapper/SHA256SUMS.<arch> (the Dockerfile checks them again).
 on:
   push:
-    tags: ['aio-v*']
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -18,8 +18,7 @@ permissions:
 env:
   GHCR: ghcr.io/np3ir/elvigilante-aio
   HUB: docker.io/np3ir/elvigilante-aio
-  WRAPPER_RELEASE: aio-wrapper-c87379d
-  PUBLISH: ${{ startsWith(github.ref, 'refs/tags/aio-v') }}
+  PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   build:
@@ -32,25 +31,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch pinned module and wrapper sources (modules.lock)
+      - name: Fetch pinned module sources (modules.lock)
         run: bash docker/aio/fetch_sources.sh
-
-      - name: Wrapper binaries
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          d=docker/aio/wrapper/dist/${{ matrix.arch }}
-          mkdir -p "$d"
-          gh release download "$WRAPPER_RELEASE" -p "wrapper-${{ matrix.arch }}.tar.gz" -O - | tar -xz -C "$d"
-          cd "$d" && sha256sum -c "../../SHA256SUMS.${{ matrix.arch }}"
 
       - uses: docker/setup-buildx-action@v3
 
       - name: Build
         run: docker buildx build -f docker/aio/Dockerfile --load -t elvigilante-aio:ci .
 
-      - name: Test image (commands, wrapper, no Apple software)
+      - name: Test image (commands, gamdl, no Apple software)
         run: bash docker/aio/tests/test_image.sh elvigilante-aio:ci
+
+      - name: Test web app inside the image
+        run: bash docker/aio/tests/test_app_in_image.sh elvigilante-aio:ci
 
       - name: Log in to GHCR
         if: env.PUBLISH == 'true'
@@ -70,7 +63,7 @@ jobs:
       - name: Push ${{ matrix.arch }} image
         if: env.PUBLISH == 'true'
         run: |
-          v=${GITHUB_REF_NAME#aio-v}
+          v=${GITHUB_REF_NAME#v}
           for r in "$GHCR" "$HUB"; do
             docker tag elvigilante-aio:ci "$r:$v-${{ matrix.arch }}"
             docker push "$r:$v-${{ matrix.arch }}"
@@ -78,7 +71,7 @@ jobs:
 
   publish:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/aio-v')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -98,15 +91,15 @@ jobs:
 
       - name: Multi-arch tags (version + latest)
         run: |
-          v=${GITHUB_REF_NAME#aio-v}
+          v=${GITHUB_REF_NAME#v}
           for r in "$GHCR" "$HUB"; do
             docker buildx imagetools create -t "$r:$v" -t "$r:latest" "$r:$v-amd64" "$r:$v-arm64"
           done
 
       - name: Published image passes the image checks
-        run: bash docker/aio/tests/test_image.sh "$GHCR:${GITHUB_REF_NAME#aio-v}"
+        run: bash docker/aio/tests/test_image.sh "$GHCR:${GITHUB_REF_NAME#v}"
 
-      - name: Download zip + release
+      - name: Add the zip to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -115,6 +108,4 @@ jobs:
              docker/aio/iniciar.sh docker/aio/LEEME.txt out/elvigilante-aio/
           chmod +x out/elvigilante-aio/iniciar.sh
           (cd out && zip -qr elvigilante-aio.zip elvigilante-aio)
-          gh release create "$GITHUB_REF_NAME" out/elvigilante-aio.zip \
-            --title "elvigilante-aio ${GITHUB_REF_NAME#aio-v}" \
-            --notes "Imagen: $GHCR:${GITHUB_REF_NAME#aio-v} (y $HUB). Descarga el zip, lee LEEME.txt."
+          gh release upload "$GITHUB_REF_NAME" out/elvigilante-aio.zip --clobber

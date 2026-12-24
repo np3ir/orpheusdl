@@ -138,15 +138,15 @@ skip). Positive matches are re-verified against the real file on disk.
   `settings.json`). Hi-res from Qobuz/Tidal also requires a subscription that
   allows it; otherwise those services deliver 16-bit and the tool downloads that.
 - Deezer FLAC is always 16-bit/44.1 kHz; Qobuz and Tidal can be hi-res.
-- **Apple Music (optional, `applemusic`)**: needs the separate `modules/applemusic`
-  module, gamdl and a local Wrapper-v2 with a signed-in account. For an **artist**
+- **Apple Music (optional, `applemusic`)**: needs the `modules/applemusic` module and an
+  Apple Account signed in once with `gamdl auth` (gamdl 5; no Wrapper). For an **artist**
   link Apple's discography is enumerated like the others (the same artist is found
   by ISRC), so releases only Apple has join the union; the recordings it did not list
   are then looked up on Apple by ISRC. For an album/playlist/track every recording is
   looked up on Apple by ISRC. The real ALAC quality is always read from the stream
   list, and only lossless songs count. It is last in the default `prefer_order`, so
   it only wins when its quality is **strictly higher** or nobody else has the
-  recording. The ALAC is converted losslessly to FLAC. If the wrapper is down, abq
+  recording. The ALAC is converted losslessly to FLAC. If there is no usable login, abq
   says so once and carries on without Apple. Switch it off with
   `"disabled_services": ["applemusic"]`.
   An Apple Music **song, album or artist link** is read from Apple itself (its exact
@@ -300,8 +300,8 @@ Los positivos se re-verifican contra el archivo real en disco.
   `settings.json`). El hi-res de Qobuz/Tidal también necesita una suscripción que
   lo permita; si no, esos servicios entregan 16-bit y eso se descarga.
 - El FLAC de Deezer es siempre 16-bit/44.1 kHz; Qobuz y Tidal pueden ser hi-res.
-- **Apple Music (opcional, `applemusic`)**: necesita el módulo aparte
-  `modules/applemusic`, gamdl y un Wrapper-v2 local con una cuenta iniciada. En un
+- **Apple Music (opcional, `applemusic`)**: necesita el módulo
+  `modules/applemusic` y entrar una vez con tu cuenta de Apple usando `gamdl auth` (gamdl 5; sin Wrapper). En un
   enlace de **artista** la discografía de Apple se recorre como las demás (el mismo
   artista se encuentra por ISRC), así que entran los lanzamientos que solo tiene
   Apple; las grabaciones que no listó se buscan después en Apple por ISRC. En un
@@ -309,7 +309,7 @@ Los positivos se re-verifican contra el archivo real en disco.
   real siempre se lee de la lista de streams y solo cuentan las canciones sin
   pérdida. Va última en el `prefer_order` por defecto, así que solo gana
   si su calidad es **estrictamente mayor** o nadie más tiene la grabación. El ALAC se
-  convierte a FLAC sin pérdida. Si el wrapper está caído, abq lo avisa una vez y
+  convierte a FLAC sin pérdida. Si no hay una sesión que sirva, abq lo avisa una vez y
   sigue sin Apple. Se apaga con `"disabled_services": ["applemusic"]`.
   Un enlace de **canción, álbum o artista de Apple Music** se lee del propio Apple
   (su lista exacta de temas y canciones, incluso las que la búsqueda por ISRC de

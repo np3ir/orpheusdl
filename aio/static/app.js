@@ -78,22 +78,14 @@ if (page === 'cuentas') {
 }
 
 if (page === 'apple') {
+  const appleProblem = state => ({ busy: T.apple_busy, no_subscription: T.apple_no_subscription })[state] || T.login_error;
   async function refreshApple() {
     const { data } = await api('GET', '/api/apple');
     const b = $('#apple-status');
     b.textContent = T['apple_' + data.state] || data.state;
-    b.className = 'badge ' + (data.state === 'logged_in' ? 'ok' : data.state === 'error' ? 'error' : '');
+    b.className = 'badge ' + (data.state === 'logged_in' ? 'ok' : '');
   }
   refreshApple(); setInterval(refreshApple, 5000);
-  $('#apk-form').addEventListener('submit', async ev => {
-    ev.preventDefault();
-    const form = ev.target, msg = $('.msg', form), btn = $('button', form);
-    btn.disabled = true; say(msg, T.uploading);
-    const r = await api('POST', '/api/apple/apk', new FormData(form));
-    btn.disabled = false; form.reset();
-    say(msg, r.ok ? T.apple_ready : T.apple_wrong_version, r.ok ? 'good' : 'bad');
-    refreshApple();
-  });
   $('#apple-login').addEventListener('submit', async ev => {
     ev.preventDefault();
     const form = ev.target, msg = $('.msg', form), btn = $('button', form);
@@ -102,17 +94,19 @@ if (page === 'apple') {
     btn.disabled = false; form.password.value = '';
     if (r.data.state === 'challenge') { say(msg, ''); $('#apple-code').hidden = false; $('#apple-code input').focus(); }
     else if (r.data.state === 'ok') say(msg, T.saved_ok, 'good');
-    else say(msg, T.login_error, 'bad');
+    else { say(msg, appleProblem(r.data.state), 'bad'); $('#apple-code').hidden = true; }
     refreshApple();
   });
   $('#apple-code').addEventListener('submit', async ev => {
     ev.preventDefault();
-    const form = ev.target, msg = $('.msg', form);
+    const form = ev.target, msg = $('#apple-login .msg'), btn = $('button', form);
+    btn.disabled = true; say(msg, T.saving);
     const r = await api('POST', '/api/apple/challenge', { code: form.code.value });
-    form.reset();
-    if (r.data.state === 'ok') { say(msg, T.saved_ok, 'good'); form.hidden = true; }
+    btn.disabled = false; form.reset();
+    if (r.data.state !== 'challenge') form.hidden = true;
+    if (r.data.state === 'ok') say(msg, T.saved_ok, 'good');
     else if (r.data.state === 'challenge') say(msg, T.code_label);
-    else say(msg, T.login_error, 'bad');
+    else say(msg, appleProblem(r.data.state), 'bad');
     refreshApple();
   });
 }

@@ -20,6 +20,10 @@
 <main>
 {% block content %}{% endblock %}
 </main>
+<footer class="legal">
+  <strong>{{ t('legal_title') }}</strong>
+  <p>{{ t('legal_text') }}</p>
+</footer>
 <script id="texts" type="application/json">{{ texts_json | safe }}</script>
 <script src="/static/app.js"></script>
 </body>

@@ -10,8 +10,6 @@
 aio/tests/
 !modules/__init__.py
 !docker/aio/build/
-!docker/aio/wrapper/SHA256SUMS.*
-!docker/aio/wrapper/dist/
 !docker/aio/bin/
 !docker/aio/make_seed.py
 !docker/aio/settings.house.json

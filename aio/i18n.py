@@ -51,20 +51,13 @@ TEXT = {
         'client_id': 'Client ID',
         'client_secret': 'Client secret',
         'apple_title': 'Apple Music (opcional)',
-        'apple_intro': 'Apple Music necesita la app de Apple Music para Android, versión exacta 3.6.0-beta-1109, '
-                       'en formato .apkm. Descárgala tú y súbela aquí: el programa la prepara y luego la borra.',
-        'apple_step1': '1. Sube la app de Apple Music (.apkm, versión 1109)',
-        'apple_step2': '2. Inicia sesión con tu Apple ID',
-        'apple_file': 'Archivo .apkm',
-        'upload_button': 'Subir y preparar',
-        'uploading': 'Preparando… puede tardar un minuto.',
-        'apple_wrong_version': 'Ese archivo no es la versión compatible. Se necesita Apple Music para Android 3.6.0-beta-1109 (.apkm).',
-        'apple_ready': 'Apple Music está preparado.',
-        'apple_absent': 'Sin preparar',
-        'apple_starting': 'Arrancando…',
-        'apple_logged_out': 'Preparado, falta iniciar sesión',
+        'apple_intro': 'Entra con tu cuenta de Apple, que debe tener Apple Music activo. La contraseña solo se usa para entrar '
+                       'en Apple y no se guarda. Apple verá este programa como un dispositivo más de tu cuenta.',
+        'apple_step': 'Inicia sesión con tu Apple ID',
+        'apple_logged_out': 'Sin conectar',
+        'apple_busy': 'Se está bajando una canción de Apple Music. Prueba otra vez cuando termine.',
+        'apple_no_subscription': 'Esa cuenta no tiene Apple Music activo.',
         'apple_logged_in': 'Conectado',
-        'apple_error': 'Error: vuelve a abrir el programa',
         'apple_id': 'Apple ID',
         'login_button': 'Iniciar sesión',
         'code_label': 'Código de 6 dígitos que te llegó',
@@ -80,6 +73,11 @@ TEXT = {
         'update_text': 'Para actualizar, cierra esta página y vuelve a abrir el programa con Iniciar: '
                        'baja la versión nueva solo y conserva tus cuentas.',
         'status_label': 'Estado',
+        'legal_title': 'Aviso',
+        'legal_text': 'Este programa es solo para uso personal, educativo y de archivo. No está afiliado a Tidal, Qobuz, Deezer, '
+                      'Apple Music ni Spotify. Cada usuario debe asegurarse de cumplir los términos de servicio de esas plataformas '
+                      'y las leyes de derechos de autor de su país. Lo descargado es para uso personal y no se puede compartir ni '
+                      'redistribuir. El desarrollador no se hace responsable del mal uso de este programa.',
     },
     'en': {
         'app_name': 'El Vigilante — Downloads',
@@ -131,20 +129,13 @@ TEXT = {
         'client_id': 'Client ID',
         'client_secret': 'Client secret',
         'apple_title': 'Apple Music (optional)',
-        'apple_intro': 'Apple Music needs the Apple Music app for Android, exact version 3.6.0-beta-1109, '
-                       'as an .apkm file. Download it yourself and upload it here: the program prepares it and then deletes it.',
-        'apple_step1': '1. Upload the Apple Music app (.apkm, version 1109)',
-        'apple_step2': '2. Sign in with your Apple ID',
-        'apple_file': '.apkm file',
-        'upload_button': 'Upload and prepare',
-        'uploading': 'Preparing… this can take a minute.',
-        'apple_wrong_version': 'That file is not the supported version. Apple Music for Android 3.6.0-beta-1109 (.apkm) is required.',
-        'apple_ready': 'Apple Music is ready.',
-        'apple_absent': 'Not prepared',
-        'apple_starting': 'Starting…',
-        'apple_logged_out': 'Prepared, sign-in needed',
+        'apple_intro': 'Sign in with your Apple Account, which needs an active Apple Music subscription. The password is only used '
+                       'to sign in to Apple and is not kept. Apple will see this program as one more device of your account.',
+        'apple_step': 'Sign in with your Apple ID',
+        'apple_logged_out': 'Not connected',
+        'apple_busy': 'A song from Apple Music is downloading. Try again when it finishes.',
+        'apple_no_subscription': 'That account has no active Apple Music.',
         'apple_logged_in': 'Connected',
-        'apple_error': 'Error: reopen the program',
         'apple_id': 'Apple ID',
         'login_button': 'Sign in',
         'code_label': '6-digit code you received',
@@ -160,6 +151,11 @@ TEXT = {
         'update_text': 'To update, close this page and open the program again with Iniciar: '
                        'it gets the new version by itself and keeps your accounts.',
         'status_label': 'Status',
+        'legal_title': 'Warning',
+        'legal_text': 'This app is for personal, educational, and archival purposes only. It is not affiliated with Tidal, Qobuz, '
+                      "Deezer, Apple Music or Spotify. Users must ensure their use complies with those services' terms of service "
+                      'and all applicable local copyright laws. Downloaded content is for personal use and may not be shared or '
+                      'redistributed. The developer assumes no responsibility for misuse of this app.',
     },
 }
 

@@ -1,0 +1,10 @@
+requests
+aiohttp
+aiofiles
+Pillow==11.0.0
+tqdm
+mutagen
+defusedxml
+colorama
+pycryptodomex==3.21.0
+gamdl==5.0

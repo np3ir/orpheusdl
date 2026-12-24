@@ -2,11 +2,10 @@
 import json
 import os
 import sys
-import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -20,9 +19,6 @@ from .security import LocalOnly
 
 HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=HERE / 'templates')
-
-
-MAX_APK = 512 * 1024 * 1024  # the 1109 .apkm is ~150 MB
 
 
 class SettingsIn(BaseModel):
@@ -83,7 +79,8 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
     @app.get('/', response_class=HTMLResponse)
     def home(request: Request):
         st = app.state.accounts.status()
-        any_account = any(st[s] == 'ok' for s in ('tidal', 'qobuz', 'deezer')) or             app.state.apple.status() == 'logged_in'
+        any_account = any(st[s] == 'ok' for s in ('tidal', 'qobuz', 'deezer')) or \
+            app.state.apple.status() == 'logged_in'
         return render(request, 'inicio', any_account=any_account)
 
     @app.get('/cuentas', response_class=HTMLResponse)
@@ -171,26 +168,6 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
     @app.get('/api/apple')
     def apple_status():
         return {'state': app.state.apple.status()}
-
-    @app.post('/api/apple/apk')
-    def apple_apk(file: UploadFile = File(...)):
-        apple_dir = app.state.apple.apple_dir
-        apple_dir.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix='upload-', suffix='.apkm', dir=apple_dir)
-        size = 0
-        with open(fd, 'wb') as out:
-            while chunk := file.file.read(1 << 20):
-                size += len(chunk)
-                if size > MAX_APK:
-                    break
-                out.write(chunk)
-        if size > MAX_APK:
-            Path(tmp).unlink(missing_ok=True)
-            raise HTTPException(413, 'file too large')
-        ok, message = app.state.apple.install_apk(Path(tmp))
-        if not ok:
-            raise HTTPException(400, message)
-        return {'state': 'ok', 'message': message}
 
     @app.post('/api/apple/login')
     def apple_login(body: dict):
