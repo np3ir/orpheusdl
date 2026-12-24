@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ t('accounts_title') }}</h1>
+<p class="intro">{{ t('accounts_intro') }}</p>
+
+<section class="card" data-service="tidal">
+  <h2>TIDAL <span class="badge" data-status="tidal"></span></h2>
+  <p>{{ t('tidal_help') }}</p>
+  <button type="button" id="tidal-start">{{ t('tidal_button') }}</button>
+  <div id="tidal-box" hidden>
+    <p>{{ t('tidal_open') }} <a id="tidal-link" target="_blank" rel="noopener"></a></p>
+    <p>{{ t('tidal_code') }}: <strong id="tidal-code"></strong></p>
+    <p class="small">{{ t('tidal_waiting') }}</p>
+  </div>
+  <p class="msg" role="status"></p>
+</section>
+
+<form class="card account" data-service="qobuz">
+  <h2>Qobuz <span class="badge" data-status="qobuz"></span></h2>
+  <label>{{ t('username') }} <input name="username" autocomplete="off" required></label>
+  <label>{{ t('password') }} <input name="password" type="password" autocomplete="off" required></label>
+  <button type="submit">{{ t('save_button') }}</button>
+  <p class="msg" role="status"></p>
+</form>
+
+<form class="card account" data-service="deezer">
+  <h2>Deezer <span class="badge" data-status="deezer"></span></h2>
+  <label>{{ t('email') }} <input name="email" autocomplete="off"></label>
+  <label>{{ t('password') }} <input name="password" type="password" autocomplete="off"></label>
+  <label>{{ t('deezer_arl') }} <input name="arl" autocomplete="off"></label>
+  <button type="submit">{{ t('save_button') }}</button>
+  <p class="msg" role="status"></p>
+</form>
+
+<form class="card account" data-service="spotify">
+  <h2>Spotify <span class="badge" data-status="spotify"></span></h2>
+  <p class="small">{{ t('spotify_help') }}</p>
+  <label>{{ t('username') }} <input name="username" autocomplete="off"></label>
+  <label>{{ t('client_id') }} <input name="client_id" autocomplete="off"></label>
+  <label>{{ t('client_secret') }} <input name="client_secret" type="password" autocomplete="off"></label>
+  <button type="submit">{{ t('save_button') }}</button>
+  <p class="msg" role="status"></p>
+</form>
+{% endblock %}

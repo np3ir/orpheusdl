@@ -1,0 +1,8 @@
+# name        repo                                              commit
+qobuz        https://github.com/np3ir/orpheusdl-qobuz.git        c564837
+deezer       https://github.com/np3ir/OrpheusDL-deezer.git       f414029
+tidal        https://github.com/np3ir/orpheusdl-tidal.git        8c14da2
+spotify      https://github.com/np3ir/orpheusdl-spotify.git      ec2f706
+applemusic   https://github.com/np3ir/orpheusdl-applemusic.git   9fe6d20
+# Wrapper-v2 (public domain): tools/, profiles/, vendor/android-system (public Android runtime)
+wrapper-v2   https://github.com/glomatico/wrapper-v2.git         c87379d

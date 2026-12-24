@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ t('app_name') }}</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-page="{{ page }}" data-lang="{{ lang }}">
+<header class="top">
+  <div class="brand">{{ t('app_name') }}</div>
+  <nav>
+    <a href="/?lang={{ lang }}" {% if page == 'inicio' %}aria-current="page"{% endif %}>{{ t('nav_home') }}</a>
+    <a href="/cuentas?lang={{ lang }}" {% if page == 'cuentas' %}aria-current="page"{% endif %}>{{ t('nav_accounts') }}</a>
+    <a href="/apple?lang={{ lang }}" {% if page == 'apple' %}aria-current="page"{% endif %}>{{ t('nav_apple') }}</a>
+    <a href="/ajustes?lang={{ lang }}" {% if page == 'ajustes' %}aria-current="page"{% endif %}>{{ t('nav_settings') }}</a>
+    <a class="lang" href="?lang={{ other_lang }}">{{ t('lang_other') }}</a>
+  </nav>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<script id="texts" type="application/json">{{ texts_json | safe }}</script>
+<script src="/static/app.js"></script>
+</body>
+</html>

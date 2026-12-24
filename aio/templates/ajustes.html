@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ t('settings_title') }}</h1>
+<form id="settings-form" class="card">
+  <label for="s-quality">{{ t('default_quality') }}</label>
+  <select id="s-quality" name="quality">
+    <option value="best" {% if quality == 'best' %}selected{% endif %}>{{ t('q_best') }}</option>
+    <option value="hires" {% if quality == 'hires' %}selected{% endif %}>{{ t('q_hires') }}</option>
+    <option value="lossless" {% if quality == 'lossless' %}selected{% endif %}>{{ t('q_lossless') }}</option>
+  </select>
+  <fieldset>
+    <legend>{{ t('services_label') }}</legend>
+    {% for s, name in [('qobuz','Qobuz'),('tidal','TIDAL'),('deezer','Deezer'),('applemusic','Apple Music')] %}
+    <label class="check"><input type="checkbox" name="service" value="{{ s }}" {% if s not in disabled %}checked{% endif %}> {{ name }}</label>
+    {% endfor %}
+  </fieldset>
+  <button type="submit">{{ t('save_settings') }}</button>
+  <p class="msg" role="status"></p>
+</form>
+<section class="card">
+  <h2>{{ t('update_title') }}</h2>
+  <p>{{ t('update_text') }}</p>
+</section>
+{% endblock %}
