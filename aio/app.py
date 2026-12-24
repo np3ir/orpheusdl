@@ -78,7 +78,7 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
         texts = i18n.TEXT[lang]
         cfg = abq_settings()
         ctx = {'lang': lang, 'other_lang': 'en' if lang == 'es' else 'es', 'page': page,
-               't': texts.__getitem__,
+               't': texts.__getitem__, 'version': os.environ.get('AIO_VERSION', 'dev'),
                'texts_json': json.dumps(texts, ensure_ascii=False).replace('</', '<\\/'),
                'quality': cfg.get('default_quality', 'best'),
                'disabled': cfg.get('disabled_services') or [], **extra}

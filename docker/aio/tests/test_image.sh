@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Image checks for elvigilante-aio. usage: test_image.sh [image]
+# Image checks for elvigilante-aio. usage: test_image.sh [image] [version it must say]
 # Also run against the PUBLISHED image (Task 9): it must hold no Apple software.
 set -u
 IMG=${1:-elvigilante-aio:dev}
@@ -37,5 +37,6 @@ check "nothing left in /tmp"   run sh -c 'out=$(find /tmp -mindepth 1 -maxdepth 
 check "abq can take its locks" run sh -c 'cd /app && /app/.venv/bin/python -c "from utils.atomic_io import file_lock
 with file_lock(\"/data/config/x\"): pass"'
 check "orpheus temp/ writable" run sh -c 'cd /app && mkdir -p temp/123 && rmdir temp/123'
+check "says its version"        run sh -c "test \"\$AIO_VERSION\" = \"${2:-dev}\""
 check "runs as uid 1000"        run sh -c 'test "$(id -u)" = 1000'
 exit $fail

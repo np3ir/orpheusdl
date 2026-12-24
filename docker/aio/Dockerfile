@@ -31,7 +31,8 @@ RUN /app/.venv/bin/python /tmp/make_seed.py && rm -rf /app/config && find /tmp -
     && ln -s /data/config /app/config && ln -s /data/config/temp /app/temp \
     && mkdir -p /data/config/temp /music && chown -R 1000:1000 /data /music
 USER 1000:1000
-ENV HOME=/data/config PYTHONPATH=/app
+ARG VERSION=dev
+ENV HOME=/data/config PYTHONPATH=/app AIO_VERSION=$VERSION
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
     CMD curl -sf -H 'Host: localhost' http://127.0.0.1:8765/health || exit 1

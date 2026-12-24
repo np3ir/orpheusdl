@@ -82,3 +82,9 @@ def test_every_page_carries_the_warning(client, page):
 def test_cancel_over_the_page(client):
     o = {**H, 'Origin': 'http://localhost:8765'}
     assert client.post('/api/jobs/nope/cancel', headers=o).status_code == 409
+
+
+def test_every_page_says_the_version_that_is_running(client, monkeypatch):
+    monkeypatch.setenv('AIO_VERSION', '9.8.7')
+    for path in ('/', '/cuentas', '/apple', '/ajustes'):
+        assert '9.8.7' in client.get(path, headers=H).text

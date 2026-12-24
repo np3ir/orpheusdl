@@ -8,7 +8,7 @@
 </head>
 <body data-page="{{ page }}" data-lang="{{ lang }}">
 <header class="top">
-  <div class="brand">{{ t('app_name') }}</div>
+  <div class="brand">{{ t('app_name') }} <span class="small">{{ version }}</span></div>
   <nav>
     <a href="/?lang={{ lang }}" {% if page == 'inicio' %}aria-current="page"{% endif %}>{{ t('nav_home') }}</a>
     <a href="/cuentas?lang={{ lang }}" {% if page == 'cuentas' %}aria-current="page"{% endif %}>{{ t('nav_accounts') }}</a>
