@@ -40,9 +40,10 @@ jobs:
         run: |
           v=dev; [ "$PUBLISH" = true ] && v=${GITHUB_REF_NAME#v}
           docker buildx build -f docker/aio/Dockerfile --build-arg VERSION="$v" --load -t elvigilante-aio:ci .
+          echo "VERSION=$v" >> "$GITHUB_ENV"
 
       - name: Test image (commands, gamdl, no Apple software)
-        run: bash docker/aio/tests/test_image.sh elvigilante-aio:ci
+        run: bash docker/aio/tests/test_image.sh elvigilante-aio:ci "$VERSION"
 
       - name: Test web app inside the image
         run: bash docker/aio/tests/test_app_in_image.sh elvigilante-aio:ci
