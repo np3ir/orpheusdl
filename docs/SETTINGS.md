@@ -118,8 +118,10 @@ A `/` starts a new subfolder.
 | `{album_artist}` | Album's main artist |
 | `{track_number}` / `{total_tracks}` | Track number / total on the disc |
 | `{disc_number}` / `{total_discs}` | Disc number / total discs |
+| `{cd}` | `CD 1`, `CD 2`… only when the album has several discs |
 | `{release_year}` / `{release_date}` | Year / full date |
 | `{genres}` | Genre(s) |
+| `{genre}` | First genre only (good for folders) |
 | `{isrc}` | Recording code (ISRC) |
 | `{upc}` | Album barcode |
 | `{composer}` | Composer |
@@ -322,8 +324,10 @@ Una `/` crea una subcarpeta.
 | `{album_artist}` | Artista principal del álbum |
 | `{track_number}` / `{total_tracks}` | Nº de pista / total del disco |
 | `{disc_number}` / `{total_discs}` | Nº de disco / total de discos |
+| `{cd}` | `CD 1`, `CD 2`… solo si el álbum tiene varios discos |
 | `{release_year}` / `{release_date}` | Año / fecha completa |
 | `{genres}` | Género(s) |
+| `{genre}` | Solo el primer género (útil para carpetas) |
 | `{isrc}` | Código de grabación (ISRC) |
 | `{upc}` | Código de barras del álbum |
 | `{composer}` | Compositor |

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import i18n, settingsfile
+from . import i18n, naming, settingsfile
 from .accounts import SERVICES, Accounts
 from .apple import ALL_SERVICES, Apple
 from .jobs import QUALITIES, JobQueue
@@ -24,6 +24,11 @@ templates = Jinja2Templates(directory=HERE / 'templates')
 class SettingsIn(BaseModel):
     quality: str = 'best'
     disabled_services: list[str] = []
+
+
+class NamingIn(BaseModel):
+    folders: str = ''
+    names: str = ''
 
 
 class JobIn(BaseModel):
@@ -59,11 +64,14 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
     app.mount('/static', StaticFiles(directory=HERE / 'static'), name='static')
     settings_path = config_dir / 'settings.json'
 
-    def abq_settings() -> dict:
+    def settings_of(section: str) -> dict:
         try:
-            return (settingsfile.read(settings_path).get('global') or {}).get('artist_best_quality') or {}
+            return (settingsfile.read(settings_path).get('global') or {}).get(section) or {}
         except (OSError, ValueError):
             return {}
+
+    def abq_settings() -> dict:
+        return settings_of('artist_best_quality')
 
     def render(request: Request, page: str, **extra):
         lang = i18n.pick_lang(request.query_params.get('lang'), request.headers.get('accept-language'))
@@ -93,7 +101,9 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
 
     @app.get('/ajustes', response_class=HTMLResponse)
     def settings_page(request: Request):
-        return render(request, 'ajustes')
+        folders, names = naming.split(settings_of('formatting').get(naming.SETTING))
+        return render(request, 'ajustes', naming=naming, groups=[
+            ('folders', naming.FOLDERS, folders, naming.FOLDER_PIECES), ('names', naming.NAMES, names, naming.NAME_PIECES)])
 
     @app.get('/api/settings')
     def get_settings():
@@ -113,6 +123,16 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
             cfg = s.setdefault('global', {}).setdefault('artist_best_quality', {})
             cfg['default_quality'], cfg['disabled_services'] = body.quality, off
         settingsfile.update(settings_path, change)
+        return {'ok': True}
+
+    @app.post('/api/naming')
+    def save_naming(body: NamingIn):
+        try:
+            template = naming.join(body.folders, body.names)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        settingsfile.update(settings_path, lambda s: s.setdefault('global', {}).setdefault('formatting', {})
+                            .update({naming.SETTING: template}))
         return {'ok': True}
 
     @app.get('/health')

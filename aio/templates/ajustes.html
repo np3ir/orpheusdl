@@ -17,6 +17,31 @@
   <button type="submit">{{ t('save_settings') }}</button>
   <p class="msg" role="status"></p>
 </form>
+<form id="naming-form" class="card">
+  <h2>{{ t('naming_title') }}</h2>
+  {% for group, choices, chosen, pieces in groups %}
+  <div class="naming" data-group="{{ group }}">
+    <label for="n-{{ group }}">{{ t('naming_' + group) }}</label>
+    <select id="n-{{ group }}">
+      {% for c in choices %}<option value="{{ c }}" {% if c == chosen %}selected{% endif %}>{{ naming.example(c) or t('naming_flat') }}</option>
+      {% endfor %}<option value="custom" {% if chosen not in choices %}selected{% endif %}>{{ t('naming_custom') }}</option>
+    </select>
+    <div class="custom" {% if chosen in choices %}hidden{% endif %}>
+      <p class="small">{{ t('naming_help') }}{% if group == 'folders' %} {{ t('naming_slash') }}{% endif %}</p>
+      <input type="text" name="{{ group }}" value="{{ chosen }}" maxlength="300" spellcheck="false" autocomplete="off" aria-label="{{ t('naming_' + group) }}">
+      <div class="pieces">{% for p in pieces %}<button type="button" data-piece="{{ p }}" data-sample="{{ naming.SAMPLE[p] }}">{{ t('piece_' + p) }}</button>{% endfor %}</div>
+      <p class="small">{{ t('naming_result') }} <strong class="result"></strong></p>
+      <details class="small"><summary>{{ t('naming_explain') }}</summary>
+        <dl>{% for p in pieces %}<dt>{{ t('piece_' + p) }} <code>{{ '{' + p + '}' }}</code></dt>
+        <dd>{{ t('means_' + p) }} {{ t('naming_example') }} {{ naming.SAMPLE[p] }}</dd>{% endfor %}</dl>
+      </details>
+    </div>
+  </div>
+  {% endfor %}
+  <p class="small">{{ t('naming_note') }}</p>
+  <button type="submit">{{ t('save_settings') }}</button>
+  <p class="msg" role="status"></p>
+</form>
 <section class="card">
   <h2>{{ t('update_title') }}</h2>
   <p>{{ t('update_text') }}</p>

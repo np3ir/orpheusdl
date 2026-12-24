@@ -120,4 +120,26 @@ if (page === 'ajustes') {
     const r = await api('POST', '/api/settings', { quality: form.quality.value, disabled_services: all.filter(s => !on.includes(s)) });
     say(msg, r.ok ? T.settings_saved : T.saved_error, r.ok ? 'good' : 'bad');
   });
+
+  const naming = $('#naming-form');
+  for (const group of naming.querySelectorAll('.naming')) {
+    const choice = $('select', group), text = $('input', group), pieces = [...group.querySelectorAll('[data-piece]')];
+    const show = () => {
+      $('.custom', group).hidden = choice.value !== 'custom';
+      $('.result', group).textContent = pieces.reduce((out, b) => out.replaceAll(`{${b.dataset.piece}}`, b.dataset.sample), text.value);
+    };
+    // Custom starts from the format that was chosen, so there is something to change.
+    choice.addEventListener('change', () => { if (choice.value !== 'custom') text.value = choice.value; show(); });
+    text.addEventListener('input', show);
+    pieces.forEach(b => b.addEventListener('click', () => {
+      text.setRangeText(`{${b.dataset.piece}}`, text.selectionStart, text.selectionEnd, 'end');
+      text.focus(); show();
+    }));
+    show();
+  }
+  naming.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const r = await api('POST', '/api/naming', { folders: naming.elements.folders.value, names: naming.elements.names.value });
+    say($('.msg', naming), r.ok ? T.settings_saved : T[r.data.detail] || T.format_unknown, r.ok ? 'good' : 'bad');
+  });
 }

@@ -3817,6 +3817,7 @@ class Downloader:
             if match:
                 track_tags['release_year'] = match.group(1)
         track_tags['genres'] = file_sep.join(map(str, track_info.tags.genres)) if track_info.tags.genres else ''
+        track_tags['genre'] = sanitise_name(str(track_info.tags.genres[0])) if track_info.tags.genres else ''
         
         # Add all documented format variables from GUI with default values
         track_tags['track_number'] = str(track_info.tags.track_number) if track_info.tags.track_number else ''
@@ -3829,6 +3830,9 @@ class Downloader:
         track_tags['playlist_position'] = playlist_pos_str
         track_tags['disc_number'] = str(track_info.tags.disc_number) if track_info.tags.disc_number else ''
         track_tags['total_discs'] = str(track_info.tags.total_discs) if track_info.tags.total_discs else ''
+        # Folder of the disc, only for albums with several
+        track_tags['cd'] = (f'CD {track_info.tags.disc_number}'
+                            if track_info.tags.disc_number and int(track_info.tags.total_discs or 1) > 1 else '')
         track_tags['quality'] = track_info.codec.name if track_info.codec else ''
         # Bucket by the ALBUM ARTIST so every album by an artist lands under one
         # initial. A track's first credited artist is often a featured guest, which
@@ -3998,7 +4002,8 @@ class Downloader:
                 if same_upc:
                     safe_segments[-1] = same_upc
                 safe_dir = '/'.join(safe_segments)
-                track_filename = f'{safe_dir}/{rel_name}' if rel_name else safe_dir
+                # Without folders (their details were all missing) no leading slash: that is the disk's root.
+                track_filename = '/'.join(filter(None, (safe_dir, rel_name)))
 
                 if dir_was_truncated and self.global_settings.get('advanced', {}).get('debug_mode', False):
                     self.print('⚠ Path too long, folder name was truncated for filesystem safety.')
