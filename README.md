@@ -117,9 +117,13 @@ with **Ctrl-C** anytime; running it again skips what's already downloaded.
 
 ```powershell
 cd $HOME\orpheusdl
-git pull
+git pull --ff-only
+Get-ChildItem modules -Directory | Where-Object { Test-Path "$($_.FullName)\.git" } | ForEach-Object { $_.Name; git -C $_.FullName pull --ff-only --recurse-submodules }
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+The third line updates the services (Qobuz, Tidal, Deezer, Spotify and Apple Music), which live
+in their own folders. The last one adds anything missing. Your accounts and settings are kept.
 
 ### If something doesn't work
 
@@ -222,9 +226,13 @@ Puedes cortar con **Ctrl-C** cuando quieras; al volver a lanzarlo salta lo ya de
 
 ```powershell
 cd $HOME\orpheusdl
-git pull
+git pull --ff-only
+Get-ChildItem modules -Directory | Where-Object { Test-Path "$($_.FullName)\.git" } | ForEach-Object { $_.Name; git -C $_.FullName pull --ff-only --recurse-submodules }
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+La tercera línea actualiza los servicios (Qobuz, Tidal, Deezer, Spotify y Apple Music), que van
+en carpetas aparte. La última añade lo que falte. Tus cuentas y ajustes se conservan.
 
 ### Si algo no funciona
 
