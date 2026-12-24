@@ -35,13 +35,23 @@ if (page === 'inicio') {
     $('#preparing').hidden = !data.preparing;
     const list = $('#jobs');
     const jobs = (data.jobs || []).slice().reverse();
+    const focused = document.activeElement?.dataset.id;   // the list is drawn again every 2 s
     list.replaceChildren(...(jobs.length ? jobs.map(j => {
       const li = el('li', j.state);
       li.append(el('div', 'state', T['st_' + j.state]), el('div', 'url', j.url));
       const text = j.state === 'running' ? j.progress : j.summary;
       if (text) li.append(el('pre', '', text));
+      if (j.state === 'cancelled') li.append(el('div', 'small', T.cancelled_note));
+      if (j.state === 'queued' || j.state === 'running') {
+        const b = el('button', 'cancel', T.cancel_button);
+        b.dataset.id = j.id;
+        b.setAttribute('aria-label', `${T.cancel_button}: ${j.url}`);
+        b.addEventListener('click', async () => { b.disabled = true; await api('POST', `/api/jobs/${j.id}/cancel`); refreshJobs(); });
+        li.append(b);
+      }
       return li;
     }) : [el('li', 'empty', T.queue_empty)]));
+    if (focused) [...list.querySelectorAll('.cancel')].find(b => b.dataset.id === focused)?.focus();
   }
   refreshJobs(); setInterval(refreshJobs, 2000);
 }

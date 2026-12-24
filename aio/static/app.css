@@ -35,3 +35,4 @@ button:disabled { opacity:.6; cursor:wait; }
 .pieces { display:flex; flex-wrap:wrap; gap:.4rem; margin:.6rem 0; }
 .pieces button { margin:0; padding:.35rem .7rem; font-weight:400; background:var(--bg); color:var(--fg); border:1px solid var(--line); }
 .result { word-break:break-word; } dt { font-weight:600; margin-top:.5rem; } dd { margin:0; }
+.jobs .cancel { margin-top:.6rem; padding:.35rem .9rem; font-weight:400; background:var(--bg); color:var(--bad); border:1px solid var(--line); }

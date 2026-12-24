@@ -1,5 +1,6 @@
 """Download queue: one `abq` run at a time, progress read from its output."""
 import os
+import signal
 import subprocess
 import threading
 import uuid
@@ -9,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 QUALITIES = {'best', 'max', 'hires', '24', 'hifi', 'lossless', '16'}
+CANCEL_WAIT = 60       # seconds abq has to deliver the finished songs before it is killed
 RESULT_MARKS = ('To download:', '✔', '⚠', '•', 'Done.')
 
 
@@ -17,9 +19,10 @@ class Job:
     id: str
     url: str
     quality: str
-    state: str = 'queued'          # queued | running | done | failed
+    state: str = 'queued'          # queued | running | cancelling | cancelled | done | failed
     progress: str = ''
     summary: str = ''
+    cancelled: bool = False
     _tail: deque = field(default_factory=lambda: deque(maxlen=12), repr=False)
 
 
@@ -71,6 +74,44 @@ class JobQueue:
     def list(self) -> list[Job]:
         return list(self._jobs.values())
 
+    def cancel(self, job_id: str) -> bool:
+        """False when there is nothing to cancel any more."""
+        with self._cv:
+            job = self._jobs.get(job_id)
+            if job is None or job.state not in ('queued', 'running'):
+                return False
+            job.cancelled = True
+            if job_id in self._pending:
+                self._pending.remove(job_id)
+                job.state = 'cancelled'
+            else:
+                job.state = 'cancelling'
+                self._stop()
+        return True
+
+    def _stop(self):
+        """Like Ctrl+C on abq and everything it started: it delivers the songs that are
+        finished and ends. Half-downloaded ones are temporary files, never delivered."""
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return                       # not started yet: _run stops it as soon as it is
+        self._signal(proc, 'SIGINT')
+        late = threading.Timer(CANCEL_WAIT, self._signal, (proc, 'SIGKILL'))
+        late.daemon = True
+        late.start()
+
+    @staticmethod
+    def _signal(proc, name):
+        if proc.poll() is not None:
+            return
+        if os.name != 'posix':           # only when developing on Windows
+            proc.terminate()
+            return
+        try:
+            os.killpg(proc.pid, getattr(signal, name))
+        except ProcessLookupError:
+            pass
+
     def close(self):
         with self._cv:
             self._closed = True
@@ -117,15 +158,21 @@ class JobQueue:
         services = self.services() if self.services else None
         if services:
             cmd += ['--services', services]
-        job.state = 'running'
+        with self._cv:
+            if not job.cancelled:
+                job.state = 'running'
         env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
         try:
             with open(self.log_dir / f'{job.id}.log', 'w', encoding='utf-8') as log:
-                self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                              stdin=subprocess.DEVNULL, text=True, encoding='utf-8',
-                                              errors='replace', env=env)
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        stdin=subprocess.DEVNULL, text=True, encoding='utf-8',
+                                        errors='replace', env=env, start_new_session=True)
+                with self._cv:
+                    self._proc = proc
+                    if job.cancelled:
+                        self._stop()
                 results = []
-                for line in self._proc.stdout:
+                for line in proc.stdout:
                     log.write(line)
                     line = line.strip()
                     if not line:
@@ -134,11 +181,13 @@ class JobQueue:
                     job._tail.append(line)
                     if line.startswith(RESULT_MARKS):
                         results.append(line)
-                code = self._proc.wait()
+                code = proc.wait()
         except OSError as e:
             job.state, job.summary = 'failed', f'could not start abq: {e}'
             return
-        if code == 0:
+        if job.cancelled and 'Done.' not in results:
+            job.state, job.summary = 'cancelled', '\n'.join(results)
+        elif code == 0:
             job.state, job.summary = 'done', '\n'.join(results)
         else:
             job.state = 'failed'

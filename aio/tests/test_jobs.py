@@ -129,3 +129,62 @@ def test_run_log_is_written(env):
     jid = q.submit('https://tidal.com/album/1', 'best')
     wait(lambda: q.get(jid).state == 'done')
     assert 'track 3 ok' in (tmp / 'logs' / f'{jid}.log').read_text(encoding='utf-8')
+
+
+def test_cancel_a_waiting_job_never_runs_it(env):
+    q, log, _, _ = env
+    a = q.submit('https://tidal.com/album/1?sleep=0.6', 'best')
+    b = q.submit('https://tidal.com/album/2', 'best')
+    assert q.cancel(b) and q.get(b).state == 'cancelled'
+    wait(lambda: q.get(a).state == 'done')
+    assert 'album/2' not in log.read_text(encoding='utf-8')
+
+
+def test_cancel_the_running_job_and_the_next_one_starts(env):
+    q, _, _, _ = env
+    a = q.submit('https://tidal.com/album/1?sleep=30', 'best')
+    b = q.submit('https://tidal.com/album/2', 'best')
+    wait(lambda: 'To download' in q.get(a).progress)
+    assert q.cancel(a)
+    wait(lambda: q.get(a).state == 'cancelled')
+    wait(lambda: q.get(b).state == 'done')
+
+
+def test_cancel_a_finished_or_unknown_job_does_nothing(env):
+    q, _, _, _ = env
+    a = q.submit('https://tidal.com/album/1', 'best')
+    wait(lambda: q.get(a).state == 'done')
+    assert not q.cancel(a) and not q.cancel('nope') and q.get(a).state == 'done'
+
+
+ABQ_LIKE = '''
+import subprocess, sys, pathlib
+p = subprocess.Popen([sys.executable, '-c', "import time; print('song 1', flush=True); time.sleep(60)"], stdout=subprocess.PIPE, text=True)
+pathlib.Path(sys.argv[1]).write_text(str(p.pid))
+try:
+    for line in p.stdout: print(line, flush=True)
+except KeyboardInterrupt: pass
+finally: print('\\u2714 delivered', flush=True)
+'''
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='the aio runs on Linux')
+def test_cancel_stops_the_downloader_too_and_lets_abq_deliver(tmp_path):
+    pid = tmp_path / 'pid'
+    q = JobQueue([sys.executable, '-c', ABQ_LIKE, str(pid)], music_dir=tmp_path / 'music', log_dir=tmp_path / 'logs',
+                 stage_dir=tmp_path / 'staging', config_dir=tmp_path / 'config', recover=lambda *a, **k: None)
+    try:
+        a = q.submit('https://tidal.com/album/1', 'best')
+        wait(lambda: q.get(a).progress == 'song 1')
+        q.cancel(a)
+        wait(lambda: q.get(a).state == 'cancelled')
+        assert 'delivered' in q.get(a).summary
+
+        def gone():
+            try:
+                return Path(f'/proc/{pid.read_text()}/stat').read_text().split()[2] == 'Z'
+            except OSError:
+                return True
+        wait(gone)
+    finally:
+        q.close()

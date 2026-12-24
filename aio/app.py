@@ -158,6 +158,12 @@ def create_app(data_dir: Path, music_dir: Path, abq_cmd: list[str], orpheus_cmd:
             raise HTTPException(404, 'no such job')
         return _job_out(j)
 
+    @app.post('/api/jobs/{job_id}/cancel')
+    def cancel(job_id: str):
+        if not app.state.queue.cancel(job_id):
+            raise HTTPException(409, 'nothing to cancel')
+        return {'ok': True}
+
     @app.get('/api/accounts')
     def accounts_status():
         return app.state.accounts.status()

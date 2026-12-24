@@ -77,3 +77,8 @@ def test_settings_api_rejects_unknown_quality(client, dirs):
 def test_every_page_carries_the_warning(client, page):
     assert 'uso personal, educativo y de archivo' in client.get(f'{page}?lang=es', headers=H).text
     assert 'personal, educational, and archival purposes only' in client.get(f'{page}?lang=en', headers=H).text
+
+
+def test_cancel_over_the_page(client):
+    o = {**H, 'Origin': 'http://localhost:8765'}
+    assert client.post('/api/jobs/nope/cancel', headers=o).status_code == 409
